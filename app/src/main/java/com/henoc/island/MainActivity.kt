@@ -1,6 +1,10 @@
 package com.henoc.island
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
@@ -24,6 +28,8 @@ class MainActivity : Activity() {
     companion object { const val EXTRA_UPDATE = "update" }
 
     private lateinit var updStatus: TextView
+    private lateinit var guardStatus: TextView
+    private lateinit var batteryStatus: TextView
     private lateinit var updButton: Button
 
     private lateinit var root: LinearLayout
@@ -74,6 +80,28 @@ class MainActivity : Activity() {
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
             )
         }
+
+        // --- Fiabilité
+        section("Rester actif")
+        batteryStatus = text("", 15f, Color.WHITE)
+        root.addView(batteryStatus)
+        button("Désactiver l'optimisation batterie") {
+            val pm = getSystemService(PowerManager::class.java)
+            if (pm?.isIgnoringBatteryOptimizations(packageName) == true) {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } else {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            }
+        }
+        guardStatus = text("", 15f, Color.WHITE).apply { setPadding(0, dp(12), 0, dp(4)) }
+        root.addView(guardStatus)
+        root.addView(
+            text(
+                "Pour la réactivation automatique, lance une fois depuis ton PC (téléphone en USB, débogage USB activé) :\n" +
+                    "adb shell pm grant com.henoc.island android.permission.WRITE_SECURE_SETTINGS",
+                13f, grey,
+            ).apply { setTextIsSelectable(true) }
+        )
 
         // --- Réglages
         section("Position et taille")
@@ -129,6 +157,10 @@ class MainActivity : Activity() {
                 13f, grey,
             ).apply { setPadding(0, dp(24), 0, 0) }
         )
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
 
         setContentView(ScrollView(this).apply {
             setBackgroundColor(bgColor)
@@ -192,6 +224,12 @@ class MainActivity : Activity() {
         val a11y = isA11yOn()
         val notif = isNotifOn()
         a11yStatus.text = if (a11y) "✅  Service Island actif" else "❌  Service Island désactivé"
+        val pm = getSystemService(PowerManager::class.java)
+        batteryStatus.text = if (pm?.isIgnoringBatteryOptimizations(packageName) == true)
+            "✅  Optimisation batterie désactivée" else "❌  Optimisation batterie active (Island peut être coupé)"
+        guardStatus.text = if (A11yGuard.canAutoFix(this))
+            "✅  Réactivation automatique activée" else "❌  Réactivation automatique non activée"
+        if (A11yGuard.canAutoFix(this) && !IslandService.running) A11yGuard.check(this)
         notifStatus.text = if (notif) "✅  Accès aux notifications accordé" else "❌  Accès aux notifications manquant"
     }
 

@@ -38,7 +38,17 @@ class NotifListener : NotificationListenerService() {
 
     private fun cn() = ComponentName(this, NotifListener::class.java)
 
+    // Surveille le service Island et le relance s'il a été coupé
+    private val guard = object : Runnable {
+        override fun run() {
+            A11yGuard.check(this@NotifListener)
+            main.postDelayed(this, 60_000)
+        }
+    }
+
     override fun onListenerConnected() {
+        main.removeCallbacks(guard)
+        main.postDelayed(guard, 15_000)
         val m = getSystemService(MediaSessionManager::class.java) ?: return
         msm = m
         try {
@@ -49,6 +59,7 @@ class NotifListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        main.removeCallbacks(guard)
         try { msm?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) {}
         controller?.unregisterCallback(cb)
         controller = null

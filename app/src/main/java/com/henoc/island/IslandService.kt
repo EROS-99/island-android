@@ -21,6 +21,11 @@ import android.view.accessibility.AccessibilityEvent
 /** Service d'accessibilité : sert uniquement à afficher la pilule au-dessus de la barre d'état. */
 class IslandService : AccessibilityService() {
 
+    companion object {
+        @Volatile var running = false
+            private set
+    }
+
     private var wm: WindowManager? = null
     private var view: IslandView? = null
     private lateinit var lp: WindowManager.LayoutParams
@@ -75,6 +80,8 @@ class IslandService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        running = true
+        A11yGuard.clearAlert(this)
         val w = getSystemService(WindowManager::class.java) ?: return
         wm = w
 
@@ -147,6 +154,7 @@ class IslandService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        running = false
         h.removeCallbacksAndMessages(null)
         try { unregisterReceiver(battery) } catch (_: Exception) {}
         Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(prefListener)
