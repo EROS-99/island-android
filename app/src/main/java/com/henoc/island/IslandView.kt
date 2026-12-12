@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.graphics.*
 import android.graphics.drawable.Drawable
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +17,7 @@ import android.os.Vibrator
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.OvershootInterpolator
@@ -235,28 +237,52 @@ class IslandView(
     private var downX = 0f
     private var downY = 0f
 
+    private var gestureDone = false
+    private var dragX = 0f          // la page suit légèrement le doigt
+    private var slideFrom = 0f      // décalage d'entrée de la nouvelle page
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_OUTSIDE -> {
                 if (expanded != null) { expanded = null; refresh() }
                 return false
             }
-            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y }
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x; downY = e.y; gestureDone = false; dragX = 0f
+                // Empêche le système de nous voler le geste
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (gestureDone) return true
+                val dx = e.x - downX
+                val dy = e.y - downY
+                if (abs(dx) > dp(26f) && abs(dx) > abs(dy) * 1.2f) {
+                    // Glissement détecté dès le mouvement (sans attendre le lever du doigt)
+                    gestureDone = true; dragX = 0f
+                    performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    onSwipe(if (dx < 0) 1 else -1)
+                } else if (-dy > dp(24f) && abs(dy) > abs(dx) && expanded != null) {
+                    gestureDone = true; dragX = 0f
+                    expanded = null; refresh()   // glisser vers le haut = refermer
+                } else if (expanded != null && abs(dx) > dp(6f)) {
+                    dragX = dx * 0.35f; invalidate()
+                }
+            }
             MotionEvent.ACTION_UP -> {
-                if (hypot(e.x - downX, e.y - downY) < dp(14f)) {
+                val moved = hypot(e.x - downX, e.y - downY)
+                if (!gestureDone && moved < dp(16f)) {
                     performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                     onTap(e.x, e.y)
                     performClick()
-                } else {
-                    val dx = e.x - downX
-                    val dy = e.y - downY
-                    if (abs(dx) > dp(30f) && abs(dx) > abs(dy)) {
-                        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        onSwipe(if (dx < 0) 1 else -1)
-                    } else if (-dy > dp(20f) && expanded != null) {
-                        expanded = null; refresh()   // glisser vers le haut = refermer
-                    }
                 }
+                if (dragX != 0f) { dragX = 0f; invalidate() }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                // Si le système a interrompu un glissement déjà bien entamé, on l'applique quand même
+                val dx = e.x - downX
+                if (!gestureDone && abs(dx) > dp(20f)) onSwipe(if (dx < 0) 1 else -1)
+                gestureDone = true
+                if (dragX != 0f) { dragX = 0f; invalidate() }
             }
         }
         return true
@@ -265,10 +291,16 @@ class IslandView(
     override fun performClick(): Boolean { super.performClick(); return true }
 
     /** Pages disponibles quand la pilule est ouverte. */
-    private fun pages(): List<Mode> = buildList {
-        if (IslandBus.media != null) add(Mode.X_MUSIC)
-        if (FocusTimer.active) add(Mode.X_TIMER)
-        add(Mode.X_INFO)
+    private fun pages(): List<Mode> = listOf(Mode.X_MUSIC, Mode.X_TIMER, Mode.X_INFO)
+
+    /** Change de page ouverte avec un petit glissé d'entrée. */
+    private fun goTo(m: Mode) {
+        val p = pages()
+        val from = p.indexOf(expanded ?: mode)
+        val to = p.indexOf(m)
+        slideFrom = if (from >= 0 && to >= 0 && to != from) (if (to > from) dp(48f) else -dp(48f)) else 0f
+        expanded = m
+        refresh()
     }
 
     /** Glisser gauche/droite : change de page (ouverte) ou bascule minuteur/musique (fermée). */
@@ -278,19 +310,26 @@ class IslandView(
         if (cur != null) {
             val p = pages()
             val i = p.indexOf(cur).coerceAtLeast(0)
-            expanded = p[(i + dir + p.size) % p.size]
+            goTo(p[(i + dir + p.size) % p.size])
             h.postDelayed(autoCollapse, 8000)
+            return
         } else if (FocusTimer.active && IslandBus.media != null) {
             preferMusic = !preferMusic
         } else {
-            // Pilule fermée sans double activité : on l'ouvre directement
-            expanded = pages().first()
+            // Pilule fermée : on l'ouvre directement sur la page adaptée
+            expanded = defaultPage()
             h.postDelayed(autoCollapse, 8000)
         }
         refresh()
     }
 
     private var preferMusic = false
+
+    private fun defaultPage() = when {
+        mode == Mode.TIMER -> Mode.X_TIMER
+        IslandBus.media != null -> Mode.X_MUSIC
+        else -> Mode.X_INFO
+    }
 
     private fun onTap(x: Float, y: Float) {
         h.removeCallbacks(autoCollapse)
@@ -313,11 +352,7 @@ class IslandView(
             }
             else -> {
                 temp = null
-                expanded = when {
-                    mode == Mode.TIMER -> Mode.X_TIMER
-                    IslandBus.media != null -> Mode.X_MUSIC
-                    else -> Mode.X_INFO
-                }
+                expanded = defaultPage()
                 h.postDelayed(autoCollapse, 8000)
                 refresh()
             }
@@ -340,12 +375,13 @@ class IslandView(
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val hh = height.toFloat()
-        val r = min(hh / 2f, dp(40f))
+        val expandedMode = mode == Mode.X_MUSIC || mode == Mode.X_TIMER || mode == Mode.X_INFO
+        val r = min(hh / 2f, if (expandedMode || mode == Mode.NOTIF) dp(48f) else dp(40f))
         c.drawRoundRect(0f, 0f, w, hh, r, r, bg)
         hits.clear()
 
-        val a = (contentAlpha * 255).toInt()
-        if (a > 0) {
+        val a = (contentAlpha * 255).toInt().coerceAtLeast(1) // ≥1 : les zones tactiles restent actives
+        run {
             val save = c.saveLayerAlpha(0f, 0f, w, hh, a)
             when (mode) {
                 Mode.IDLE -> {}
@@ -355,8 +391,9 @@ class IslandView(
                     drawTabs(c, w)
                     val n0 = hits.size
                     val top = header()
+                    val shift = slideFrom * (1f - contentAlpha) + dragX
                     c.save()
-                    c.translate(0f, top)
+                    c.translate(shift, top)
                     when (mode) {
                         Mode.X_MUSIC -> drawXMusic(c, w, hh - top)
                         Mode.X_TIMER -> drawXTimer(c, w, hh - top)
@@ -364,6 +401,7 @@ class IslandView(
                     }
                     c.restore()
                     for (i in n0 until hits.size) hits[i].first.offset(0f, top)
+                    if (contentAlpha >= 1f) slideFrom = 0f
                 }
             }
             c.restoreToCount(save)
@@ -425,7 +463,7 @@ class IslandView(
         titleP.textSize = dp(16f)
         subP.textSize = dp(14f)
         c.drawText(ellip(m?.title ?: "Aucune lecture", titleP, avail), tx, p + dp(26f), titleP)
-        c.drawText(ellip(m?.artist ?: "", subP, avail), tx, p + dp(48f), subP)
+        c.drawText(ellip(m?.artist ?: "Touche ▶ pour reprendre ta musique", subP, avail), tx, p + dp(48f), subP)
         if (m != null) drawBars(c, w - p, p + dp(18f), dp(20f))
 
         // Progression
@@ -435,7 +473,7 @@ class IslandView(
         line.color = track
         c.drawLine(p, py, w - p, py, line)
         if (prog > 0f) {
-            line.color = Color.WHITE
+            line.color = accent  // couleur tirée de la pochette
             c.drawLine(p, py, p + (w - 2 * p) * prog.coerceIn(0f, 1f), py, line)
         }
         if (m != null && m.durationMs > 0) {
@@ -455,16 +493,56 @@ class IslandView(
         if (m?.playing == true) drawPause(c, cx, cy, dp(22f)) else drawPlay(c, cx, cy, dp(22f))
         drawSkip(c, cx + gap, cy, dp(13f), back = false)
         val rr = dp(28f)
-        hits += RectF(cx - gap - rr, cy - rr, cx - gap + rr, cy + rr) to { IslandBus.transport?.skipToPrevious(); Unit }
+        hits += RectF(cx - gap - rr, cy - rr, cx - gap + rr, cy + rr) to {
+            IslandBus.transport?.skipToPrevious() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        }
         hits += RectF(cx - rr, cy - rr, cx + rr, cy + rr) to {
             val t = IslandBus.transport
-            if (IslandBus.media?.playing == true) t?.pause() else t?.play()
-            Unit
+            when {
+                t == null -> mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)   // relance le dernier lecteur
+                IslandBus.media?.playing == true -> t.pause()
+                else -> t.play()
+            }
         }
-        hits += RectF(cx + gap - rr, cy - rr, cx + gap + rr, cy + rr) to { IslandBus.transport?.skipToNext(); Unit }
+        hits += RectF(cx + gap - rr, cy - rr, cx + gap + rr, cy + rr) to {
+            IslandBus.transport?.skipToNext() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+        }
+    }
+
+    private fun mediaKey(code: Int) {
+        val am = context.getSystemService(AudioManager::class.java) ?: return
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+    }
+
+    /** Minuteur à l'arrêt : choix de la durée. */
+    private fun drawTimerChooser(c: Canvas, w: Float, hh: Float) {
+        val p = dp(20f)
+        subP.textSize = dp(13f)
+        c.drawText("Minuteur focus", p, p + dp(12f), subP)
+        titleP.textSize = dp(17f)
+        c.drawText("Combien de temps ?", p, p + dp(40f), titleP)
+        val opts = listOf(5, 25, 50)
+        val gap = dp(10f)
+        val bw = (w - 2 * p - gap * (opts.size - 1)) / opts.size
+        val top = hh - p - dp(44f)
+        opts.forEachIndexed { i, min ->
+            val x = p + i * (bw + gap)
+            val rect = RectF(x, top, x + bw, top + dp(44f))
+            fill.color = 0x40FF9F0A
+            c.drawRoundRect(rect, dp(22f), dp(22f), fill)
+            titleP.textSize = dp(15f)
+            titleP.color = orange
+            titleP.textAlign = Paint.Align.CENTER
+            c.drawText("$min min", rect.centerX(), rect.centerY() + dp(5f), titleP)
+            titleP.textAlign = Paint.Align.LEFT
+            titleP.color = Color.WHITE
+            hits += rect to { FocusTimer.start(min); refresh() }
+        }
     }
 
     private fun drawXTimer(c: Canvas, w: Float, hh: Float) {
+        if (!FocusTimer.active) { drawTimerChooser(c, w, hh); return }
         val p = dp(20f)
         subP.textSize = dp(13f)
         c.drawText(if (FocusTimer.paused) "En pause" else "Focus", p, p + dp(12f), subP)
@@ -488,7 +566,7 @@ class IslandView(
         c.drawLine(b2 - k, cy - k, b2 + k, cy + k, line)
         c.drawLine(b2 + k, cy - k, b2 - k, cy + k, line)
         hits += RectF(b1 - r, cy - r, b1 + r, cy + r) to { FocusTimer.togglePause() }
-        hits += RectF(b2 - r, cy - r, b2 + r, cy + r) to { FocusTimer.stop(); expanded = null; refresh() }
+        hits += RectF(b2 - r, cy - r, b2 + r, cy + r) to { FocusTimer.stop(); refresh() }
 
         val by = hh - dp(20f)
         line.strokeWidth = dp(4f)
@@ -540,15 +618,14 @@ class IslandView(
         titleP.textAlign = Paint.Align.LEFT
         titleP.color = Color.WHITE
         hits += br to {
-            if (timerOn) expanded = Mode.X_TIMER
-            else { FocusTimer.start(25); expanded = null }
-            refresh()
+            if (timerOn) goTo(Mode.X_TIMER)
+            else { FocusTimer.start(25); expanded = null; refresh() }
         }
     }
 
     // ------------------------------------------------------------------ petits dessins
 
-    private fun header() = dp(26f)
+    private fun header() = dp(34f)
 
     private fun tabLabel(m: Mode) = when (m) {
         Mode.X_MUSIC -> "Musique"
@@ -556,27 +633,29 @@ class IslandView(
         else -> "Infos"
     }
 
-    /** Onglets en haut de la pilule ouverte : on touche pour changer de page. */
+    /** Onglets en haut de la pilule ouverte : de vrais boutons, toujours visibles. */
     private fun drawTabs(c: Canvas, w: Float) {
         val p = pages()
-        subP.textSize = dp(12.5f)
-        val y = dp(19f)
-        val gap = dp(22f)
-        val widths = p.map { subP.measureText(tabLabel(it)) }
+        subP.textSize = dp(13f)
+        val y = dp(21f)
+        val padX = dp(12f)
+        val gap = dp(8f)
+        val widths = p.map { subP.measureText(tabLabel(it)) + padX * 2 }
         val total = widths.sum() + gap * (p.size - 1)
         var x = w / 2f - total / 2f
         p.forEachIndexed { i, m ->
-            val tw = widths[i]
-            if (m == mode) {
-                fill.color = 0x33FFFFFF
-                c.drawRoundRect(x - dp(9f), y - dp(14f), x + tw + dp(9f), y + dp(5f), dp(10f), dp(10f), fill)
-                subP.color = Color.WHITE
-            } else subP.color = grey
-            c.drawText(tabLabel(m), x, y, subP)
-            hits += RectF(x - gap / 2f, 0f, x + tw + gap / 2f, header() + dp(8f)) to {
-                if (expanded != m) { expanded = m; refresh() }
+            val bw = widths[i]
+            val active = m == mode
+            fill.color = if (active) Color.WHITE else 0x26FFFFFF
+            c.drawRoundRect(x, y - dp(16f), x + bw, y + dp(7f), dp(12f), dp(12f), fill)
+            subP.color = if (active) Color.BLACK else 0xFFDDDDE2.toInt()
+            subP.textAlign = Paint.Align.CENTER
+            c.drawText(tabLabel(m), x + bw / 2f, y, subP)
+            subP.textAlign = Paint.Align.LEFT
+            hits += RectF(x - gap / 2f, 0f, x + bw + gap / 2f, header() + dp(6f)) to {
+                if (expanded != m) goTo(m)
             }
-            x += tw + gap
+            x += bw + gap
         }
         subP.color = grey
     }

@@ -125,7 +125,7 @@ class MainActivity : Activity() {
         root.addView(
             text(
                 "Astuce : touche la pilule pour l'ouvrir (musique, minuteur, heure et batterie). " +
-                    "En haut de la pilule ouverte, touche Musique, Minuteur ou Infos pour changer de page (ou glisse à gauche/droite). Touche ailleurs ou glisse vers le haut pour la refermer.",
+                    "En haut de la pilule ouverte, touche les onglets Musique, Minuteur ou Infos (ou glisse à gauche/droite). Touche ailleurs ou glisse vers le haut pour la refermer.",
                 13f, grey,
             ).apply { setPadding(0, dp(24), 0, 0) }
         )
