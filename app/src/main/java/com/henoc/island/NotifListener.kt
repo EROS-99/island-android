@@ -1,0 +1,154 @@
+package com.henoc.island
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.ComponentName
+import android.graphics.Bitmap
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.Handler
+import android.os.Looper
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+
+/** Récupère les notifications et la musique en cours (Spotify, YouTube Music, Boomplay…). */
+class NotifListener : NotificationListenerService() {
+
+    private var msm: MediaSessionManager? = null
+    private var controller: MediaController? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val seen = HashMap<String, String>()
+
+    private var lastMeta: MediaMetadata? = null
+    private var lastArt: Bitmap? = null
+
+    private val cb = object : MediaController.Callback() {
+        override fun onMetadataChanged(metadata: MediaMetadata?) = push()
+        override fun onPlaybackStateChanged(state: PlaybackState?) {
+            // Si une autre appli se met à jouer, on bascule dessus
+            if (state?.state == PlaybackState.STATE_PLAYING) push() else pick(null)
+        }
+        override fun onSessionDestroyed() = pick(null)
+    }
+
+    private val sessionsListener =
+        MediaSessionManager.OnActiveSessionsChangedListener { pick(it) }
+
+    private fun cn() = ComponentName(this, NotifListener::class.java)
+
+    override fun onListenerConnected() {
+        val m = getSystemService(MediaSessionManager::class.java) ?: return
+        msm = m
+        try {
+            m.addOnActiveSessionsChangedListener(sessionsListener, cn(), main)
+            pick(m.getActiveSessions(cn()))
+        } catch (_: SecurityException) {
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        try { msm?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) {}
+        controller?.unregisterCallback(cb)
+        controller = null
+        IslandBus.setMedia(null, null)
+    }
+
+    private fun pick(list: List<MediaController>?) {
+        val l = list ?: try { msm?.getActiveSessions(cn()) } catch (_: Exception) { null } ?: emptyList()
+        val best = l.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: l.firstOrNull()
+        if (best?.sessionToken != controller?.sessionToken) {
+            controller?.unregisterCallback(cb)
+            controller = best
+            best?.registerCallback(cb, main)
+        }
+        push()
+    }
+
+    private fun push() {
+        val c = controller
+        val md = c?.metadata
+        val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: md?.description?.title?.toString()
+        if (c == null || title.isNullOrBlank()) {
+            IslandBus.setMedia(null, null)
+            return
+        }
+        val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: md?.description?.subtitle?.toString() ?: ""
+
+        if (md !== lastMeta) {
+            lastMeta = md
+            val raw = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            lastArt = raw?.let { scale(it) }
+        }
+
+        val st = c.playbackState
+        IslandBus.setMedia(
+            MediaInfo(
+                title = title,
+                artist = artist,
+                art = lastArt,
+                playing = st?.state == PlaybackState.STATE_PLAYING,
+                durationMs = md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L,
+                positionMs = st?.position ?: 0L,
+                positionUpdatedAt = st?.lastPositionUpdateTime ?: 0L,
+                speed = st?.playbackSpeed ?: 1f,
+            ),
+            c.transportControls,
+        )
+    }
+
+    private fun scale(b: Bitmap): Bitmap? = try {
+        val max = 192
+        if (b.width <= max && b.height <= max) b
+        else {
+            val r = max.toFloat() / maxOf(b.width, b.height)
+            Bitmap.createScaledBitmap(b, (b.width * r).toInt().coerceAtLeast(1), (b.height * r).toInt().coerceAtLeast(1), true)
+        }
+    } catch (_: Exception) { null }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap) {
+        if (sbn.packageName == packageName) return
+        val n = sbn.notification ?: return
+        if (sbn.isOngoing) return
+        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        if (n.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return
+        if (n.category == Notification.CATEGORY_TRANSPORT ||
+            n.category == Notification.CATEGORY_PROGRESS ||
+            n.category == Notification.CATEGORY_SERVICE
+        ) return
+
+        // Ignore les notifs silencieuses
+        val r = Ranking()
+        if (rankingMap.getRanking(sbn.key, r) && r.importance < NotificationManager.IMPORTANCE_DEFAULT) return
+
+        val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return
+        val text = (n.extras.getCharSequence(Notification.EXTRA_TEXT)
+            ?: n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString() ?: ""
+
+        // Évite d'afficher 10 fois la même notif mise à jour
+        val sig = "$title|$text"
+        if (seen[sbn.key] == sig) return
+        if (seen.size > 300) seen.clear()
+        seen[sbn.key] = sig
+
+        val icon = try { n.getLargeIcon()?.loadDrawable(this) } catch (_: Exception) { null }
+            ?: try { packageManager.getApplicationIcon(sbn.packageName) } catch (_: Exception) { null }
+        val label = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
+        } catch (_: Exception) { sbn.packageName }
+
+        IslandBus.notify(
+            NotifInfo(sbn.packageName, label, title, text.replace('\n', ' '), icon, n.contentIntent)
+        )
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        seen.remove(sbn.key)
+    }
+}
