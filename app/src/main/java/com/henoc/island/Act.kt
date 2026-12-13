@@ -14,8 +14,10 @@ data class Act(
     val percent: Int = -1,
     val wide: Boolean = true,
     val tag: String? = null,
+    val anim: Anim = Anim.IN,
     val start: Long = SystemClock.uptimeMillis(),
 ) {
+    enum class Anim { IN, OUT }
     enum class Icon { EARBUDS, HEADPHONES, SPEAKER, BOLT, MOON, BELL, BELL_OFF, VIBRATE, FACE }
     enum class Right { NONE, TEXT, RING, BATTERY, LOCK_CLOSED, LOCK_OPEN }
 

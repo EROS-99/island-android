@@ -40,7 +40,7 @@ class IslandView(
     private val onResize: (Int, Int) -> Unit,
 ) : View(context), IslandBus.Listener {
 
-    enum class Mode { IDLE, MUSIC, TIMER, ACT, NOTIF, X_MUSIC, X_TIMER, X_INFO }
+    enum class Mode { IDLE, MUSIC, TIMER, CHARGE, ACT, NOTIF, X_MUSIC, X_TIMER, X_INFO }
 
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
@@ -121,7 +121,8 @@ class IslandView(
         val (w, hh) = when (m) {
             Mode.IDLE -> baseW to baseH
             Mode.MUSIC, Mode.TIMER -> (baseW + dp(100f)) to baseH
-            Mode.ACT -> (if (act?.wide == false) baseW + dp(60f) else baseW + dp(190f)) to baseH
+            Mode.ACT -> (if (act?.wide == false) baseW + dp(56f) else baseW + dp(118f)) to baseH
+            Mode.CHARGE -> (baseW + dp(64f)) to baseH
             Mode.NOTIF -> dp(352f) to dp(76f)
             Mode.X_MUSIC -> dp(372f) to (dp(178f) + header())
             Mode.X_TIMER, Mode.X_INFO -> dp(352f) to (dp(134f) + header())
@@ -133,6 +134,7 @@ class IslandView(
         FocusTimer.active && preferMusic && IslandBus.media?.playing == true -> Mode.MUSIC
         FocusTimer.active -> Mode.TIMER
         IslandBus.media?.playing == true -> Mode.MUSIC
+        charging && batteryLevel >= 0 -> Mode.CHARGE   // en charge : la pilule n'est jamais vide
         else -> Mode.IDLE
     }
 
@@ -165,7 +167,8 @@ class IslandView(
 
     private fun needsFrames() =
         ((mode == Mode.MUSIC || mode == Mode.X_MUSIC) && IslandBus.media?.playing == true) ||
-            (mode == Mode.ACT && SystemClock.uptimeMillis() - (act?.start ?: 0L) < 700)
+            (mode == Mode.ACT && SystemClock.uptimeMillis() - (act?.start ?: 0L) < 900) ||
+            mode == Mode.CHARGE
 
     // ------------------------------------------------------------------ événements
 
@@ -215,9 +218,10 @@ class IslandView(
     }
 
     fun setBattery(level: Int, isCharging: Boolean) {
+        val changed = isCharging != charging
         batteryLevel = level
         charging = isCharging
-        if (mode == Mode.X_INFO) invalidate()
+        if (changed) refresh() else if (mode == Mode.X_INFO || mode == Mode.CHARGE) invalidate()
     }
 
     val currentAct: Act? get() = if (temp == Mode.ACT) act else null
@@ -237,6 +241,15 @@ class IslandView(
     /** Met à jour l'activité affichée sans relancer le minuteur d'affichage. */
     fun updateActivity(a: Act) {
         if (temp == Mode.ACT) { act = a; invalidate() }
+    }
+
+    fun showUnplugged() {
+        val p = batteryLevel
+        showActivity(
+            Act(Act.Icon.BOLT, Act.GREY, right = Act.Right.BATTERY,
+                rightText = if (p >= 0) "$p %" else null, color = Act.GREY, percent = p, anim = Act.Anim.OUT),
+            2200,
+        )
     }
 
     fun showCharging() {
@@ -410,6 +423,7 @@ class IslandView(
                 Mode.IDLE -> {}
                 Mode.MUSIC, Mode.TIMER -> drawCompact(c, w, hh)
                 Mode.ACT -> drawAct(c, w, hh)
+                Mode.CHARGE -> drawChargeIdle(c, w, hh)
                 Mode.NOTIF -> drawNotif(c, w, hh)
                 Mode.X_MUSIC, Mode.X_TIMER, Mode.X_INFO -> {
                     drawTabs(c, w)
@@ -430,7 +444,7 @@ class IslandView(
             }
             c.restoreToCount(save)
         }
-        if (needsFrames()) postInvalidateDelayed(33)
+        if (needsFrames()) postInvalidateDelayed(if (mode == Mode.CHARGE) 60 else 33)
     }
 
     private fun drawCompact(c: Canvas, w: Float, hh: Float) {
@@ -690,8 +704,29 @@ class IslandView(
         val ts = hh * 0.40f
         val base = hh / 2f + ts * 0.36f
         var x = left
+        val t = ((SystemClock.uptimeMillis() - a.start) / 500f).coerceIn(0f, 1f)
         if (a.icon != null) {
+            c.save()
+            if (a.anim == Act.Anim.IN) {
+                // Apparition : l'icône « rebondit » (petit dépassement puis taille normale)
+                val sc = 0.4f + 0.6f * overshoot(t)
+                c.scale(sc, sc, left + icon / 2f, hh / 2f)
+            } else {
+                // Déconnexion : petite secousse puis l'icône rétrécit et pâlit
+                val shake = (sin(t * Math.PI * 6).toFloat()) * dp(3f) * (1f - t)
+                val sc = 1f - 0.15f * t
+                c.translate(shake, 0f)
+                c.scale(sc, sc, left + icon / 2f, hh / 2f)
+            }
             drawIcon(c, a.icon, left, pad, icon, a.iconColor)
+            c.restore()
+            if (a.anim == Act.Anim.OUT && t > 0.3f) {
+                // trait barré sur l'icône
+                val k = ((t - 0.3f) / 0.7f).coerceIn(0f, 1f)
+                line.strokeWidth = dp(2.2f)
+                line.color = Act.RED
+                c.drawLine(left, pad + icon, left + icon * k, pad + icon - icon * k, line)
+            }
             x = left + icon + dp(8f)
         }
         if (a.left != null) {
@@ -722,6 +757,33 @@ class IslandView(
                 drawLock(c, right - icon, pad, icon, if (open > 0f) Act.GREEN else Color.WHITE, open)
             }
         }
+        titleP.textAlign = Paint.Align.LEFT
+        titleP.color = Color.WHITE
+    }
+
+    private fun overshoot(t: Float): Float {
+        val k = 2.2f
+        val u = t - 1f
+        return u * u * ((k + 1) * u + k) + 1f
+    }
+
+    /** Pilule au repos pendant la charge : éclair vert qui « respire » + pourcentage. */
+    private fun drawChargeIdle(c: Canvas, w: Float, hh: Float) {
+        val icon = hh * 0.58f
+        val pad = (hh - icon) / 2f
+        val left = pad + dp(7f)
+        val right = w - pad - dp(7f)
+        val ph = (SystemClock.uptimeMillis() % 2200L) / 2200f
+        val breath = 0.55f + 0.45f * (0.5f + 0.5f * sin(ph * 2 * Math.PI).toFloat())
+        // halo vert doux derrière l'éclair
+        fill.color = Color.argb((60 * breath).toInt(), 48, 209, 88)
+        c.drawCircle(left + icon / 2f, hh / 2f, icon * 0.62f, fill)
+        drawBolt(c, left, pad, icon, Color.argb((255 * breath).toInt(), 48, 209, 88))
+        val ts = hh * 0.40f
+        titleP.textSize = ts
+        titleP.textAlign = Paint.Align.RIGHT
+        titleP.color = Act.GREEN
+        c.drawText("$batteryLevel %", right, hh / 2f + ts * 0.36f, titleP)
         titleP.textAlign = Paint.Align.LEFT
         titleP.color = Color.WHITE
     }

@@ -50,6 +50,27 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
                 announce(d, wired)
             }
         }
+
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            for (d in removed) {
+                if (!d.isSink) continue
+                val wired = d.type in WIRED
+                if (!wired && d.type !in BT) continue
+                val key = "off:" + d.address.ifBlank { d.productName?.toString() ?: d.type.toString() }
+                val now = SystemClock.uptimeMillis()
+                if ((recentDevices[key] ?: 0L) > now - 5000) continue
+                recentDevices[key] = now
+                val dev = if (wired) null else btDevice(d.address)
+                val name = (try { dev?.name } catch (_: SecurityException) { null })
+                    ?: d.productName?.toString()?.takeIf { it.isNotBlank() }
+                    ?: if (wired) "Écouteurs" else "Bluetooth"
+                view()?.showActivity(
+                    Act(iconFor(d, dev, name, wired), Act.GREY, right = Act.Right.TEXT,
+                        rightText = "Déconnecté", color = Act.GREY, anim = Act.Anim.OUT, tag = "off:$name"),
+                    2500,
+                )
+            }
+        }
     }
 
     private fun hasBtPerm() = Build.VERSION.SDK_INT < 31 ||

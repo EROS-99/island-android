@@ -53,6 +53,7 @@ class IslandService : AccessibilityService() {
                     firstBattery = false
                 }
                 Intent.ACTION_POWER_CONNECTED -> view?.showCharging()
+                Intent.ACTION_POWER_DISCONNECTED -> view?.showUnplugged()
             }
         }
     }
@@ -125,6 +126,7 @@ class IslandService : AccessibilityService() {
         val f = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(battery, f, Context.RECEIVER_EXPORTED)
         else registerReceiver(battery, f)
