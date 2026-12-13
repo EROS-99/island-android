@@ -28,6 +28,8 @@ class IslandService : AccessibilityService() {
 
     private var wm: WindowManager? = null
     private var view: IslandView? = null
+    private val activities by lazy { Activities(this) { view } }
+    private var firstBattery = true
     private lateinit var lp: WindowManager.LayoutParams
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
@@ -47,6 +49,8 @@ class IslandService : AccessibilityService() {
                     val ch = status == BatteryManager.BATTERY_STATUS_CHARGING ||
                         status == BatteryManager.BATTERY_STATUS_FULL
                     view?.setBattery(pct, ch)
+                    activities.onBattery(pct, ch, firstBattery)
+                    firstBattery = false
                 }
                 Intent.ACTION_POWER_CONNECTED -> view?.showCharging()
             }
@@ -127,6 +131,7 @@ class IslandService : AccessibilityService() {
 
         Prefs.sp(this).registerOnSharedPreferenceChangeListener(prefListener)
         h.postDelayed(updateCheck, 20_000)
+        activities.start()
     }
 
     private fun positionFromPrefs() {
@@ -158,6 +163,7 @@ class IslandService : AccessibilityService() {
     override fun onDestroy() {
         running = false
         HeadsUp.restore(this)   // Island coupé → on rend les bannières au système
+        activities.stop()
         h.removeCallbacksAndMessages(null)
         try { unregisterReceiver(battery) } catch (_: Exception) {}
         Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(prefListener)

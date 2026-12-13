@@ -40,7 +40,7 @@ class IslandView(
     private val onResize: (Int, Int) -> Unit,
 ) : View(context), IslandBus.Listener {
 
-    enum class Mode { IDLE, MUSIC, TIMER, CHARGING, NOTIF, X_MUSIC, X_TIMER, X_INFO }
+    enum class Mode { IDLE, MUSIC, TIMER, ACT, NOTIF, X_MUSIC, X_TIMER, X_INFO }
 
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
@@ -62,7 +62,8 @@ class IslandView(
     private var anim: ValueAnimator? = null
 
     private val h = Handler(Looper.getMainLooper())
-    private val clearTemp = Runnable { temp = null; notif = null; refresh() }
+    private val clearTemp = Runnable { temp = null; notif = null; act = null; refresh() }
+    private var act: Act? = null
     private val autoCollapse = Runnable { expanded = null; refresh() }
 
     private var accent = Color.WHITE
@@ -119,7 +120,8 @@ class IslandView(
         val maxW = resources.displayMetrics.widthPixels - dp(16f)
         val (w, hh) = when (m) {
             Mode.IDLE -> baseW to baseH
-            Mode.MUSIC, Mode.TIMER, Mode.CHARGING -> (baseW + dp(100f)) to baseH
+            Mode.MUSIC, Mode.TIMER -> (baseW + dp(100f)) to baseH
+            Mode.ACT -> (if (act?.wide == false) baseW + dp(60f) else baseW + dp(190f)) to baseH
             Mode.NOTIF -> dp(352f) to dp(76f)
             Mode.X_MUSIC -> dp(372f) to (dp(178f) + header())
             Mode.X_TIMER, Mode.X_INFO -> dp(352f) to (dp(134f) + header())
@@ -162,7 +164,8 @@ class IslandView(
     }
 
     private fun needsFrames() =
-        (mode == Mode.MUSIC || mode == Mode.X_MUSIC) && IslandBus.media?.playing == true
+        ((mode == Mode.MUSIC || mode == Mode.X_MUSIC) && IslandBus.media?.playing == true) ||
+            (mode == Mode.ACT && SystemClock.uptimeMillis() - (act?.start ?: 0L) < 700)
 
     // ------------------------------------------------------------------ événements
 
@@ -214,15 +217,35 @@ class IslandView(
     fun setBattery(level: Int, isCharging: Boolean) {
         batteryLevel = level
         charging = isCharging
-        if (mode == Mode.CHARGING || mode == Mode.X_INFO) invalidate()
+        if (mode == Mode.X_INFO) invalidate()
+    }
+
+    val currentAct: Act? get() = if (temp == Mode.ACT) act else null
+
+    /** Affiche une activité courte (écouteurs, batterie, déverrouillage…). */
+    fun showActivity(a: Act, durationMs: Long) {
+        if (temp == Mode.NOTIF) return
+        val widthChanged = mode == Mode.ACT && act?.wide != a.wide
+        act = a
+        temp = Mode.ACT
+        expanded = null
+        h.removeCallbacks(clearTemp)
+        h.postDelayed(clearTemp, durationMs)
+        if (widthChanged) animateTo(Mode.ACT) else if (mode == Mode.ACT) invalidate() else refresh()
+    }
+
+    /** Met à jour l'activité affichée sans relancer le minuteur d'affichage. */
+    fun updateActivity(a: Act) {
+        if (temp == Mode.ACT) { act = a; invalidate() }
     }
 
     fun showCharging() {
-        if (temp == Mode.NOTIF) return
-        temp = Mode.CHARGING
-        h.removeCallbacks(clearTemp)
-        h.postDelayed(clearTemp, 3000)
-        refresh()
+        val p = batteryLevel
+        showActivity(
+            Act(Act.Icon.BOLT, Act.GREEN, right = Act.Right.BATTERY,
+                rightText = if (p >= 0) "$p %" else null, color = Act.GREEN, percent = p),
+            3000,
+        )
     }
 
     private fun vibrate() {
@@ -385,7 +408,8 @@ class IslandView(
             val save = c.saveLayerAlpha(0f, 0f, w, hh, a)
             when (mode) {
                 Mode.IDLE -> {}
-                Mode.MUSIC, Mode.TIMER, Mode.CHARGING -> drawCompact(c, w, hh)
+                Mode.MUSIC, Mode.TIMER -> drawCompact(c, w, hh)
+                Mode.ACT -> drawAct(c, w, hh)
                 Mode.NOTIF -> drawNotif(c, w, hh)
                 Mode.X_MUSIC, Mode.X_TIMER, Mode.X_INFO -> {
                     drawTabs(c, w)
@@ -427,11 +451,6 @@ class IslandView(
                 drawRing(c, left + icon / 2f, hh / 2f, icon / 2f - dp(1.5f), 1f - FocusTimer.progress(), orange)
                 titleP.color = orange
                 c.drawText(FocusTimer.label(), right, base, titleP)
-            }
-            Mode.CHARGING -> {
-                drawBolt(c, left, pad, icon, green)
-                titleP.color = green
-                c.drawText(if (batteryLevel >= 0) "$batteryLevel %" else "", right, base, titleP)
             }
             else -> {}
         }
@@ -658,6 +677,165 @@ class IslandView(
             x += bw + gap
         }
         subP.color = grey
+    }
+
+    // ------------------------------------------------------------------ activités
+
+    private fun drawAct(c: Canvas, w: Float, hh: Float) {
+        val a = act ?: return
+        val icon = hh * 0.62f
+        val pad = (hh - icon) / 2f
+        val left = pad + dp(7f)
+        val right = w - pad - dp(7f)
+        val ts = hh * 0.40f
+        val base = hh / 2f + ts * 0.36f
+        var x = left
+        if (a.icon != null) {
+            drawIcon(c, a.icon, left, pad, icon, a.iconColor)
+            x = left + icon + dp(8f)
+        }
+        if (a.left != null) {
+            titleP.textSize = ts
+            titleP.color = Color.WHITE
+            c.drawText(ellip(a.left, titleP, w * 0.5f), x, base, titleP)
+        }
+        titleP.textSize = ts
+        titleP.textAlign = Paint.Align.RIGHT
+        titleP.color = a.color
+        when (a.right) {
+            Act.Right.NONE -> {}
+            Act.Right.TEXT -> c.drawText(ellip(a.rightText ?: "", titleP, w * 0.45f), right, base, titleP)
+            Act.Right.RING -> {
+                val r = icon / 2f - dp(1.5f)
+                drawRing(c, right - icon / 2f, hh / 2f, r, a.percent / 100f, a.color)
+                if (a.percent >= 0) c.drawText("${a.percent} %", right - icon - dp(8f), base, titleP)
+            }
+            Act.Right.BATTERY -> {
+                val bw = icon * 1.45f
+                val bh = icon * 0.66f
+                drawBatteryIcon(c, right - bw, hh / 2f - bh / 2f, bw, bh, a.percent, a.color)
+                if (a.rightText != null) c.drawText(a.rightText, right - bw - dp(8f), base, titleP)
+            }
+            Act.Right.LOCK_CLOSED, Act.Right.LOCK_OPEN -> {
+                val open = if (a.right == Act.Right.LOCK_OPEN)
+                    ((SystemClock.uptimeMillis() - a.start) / 350f).coerceIn(0f, 1f) else 0f
+                drawLock(c, right - icon, pad, icon, if (open > 0f) Act.GREEN else Color.WHITE, open)
+            }
+        }
+        titleP.textAlign = Paint.Align.LEFT
+        titleP.color = Color.WHITE
+    }
+
+    private fun drawIcon(c: Canvas, icon: Act.Icon, x: Float, y: Float, s: Float, color: Int) {
+        fill.color = color
+        line.color = color
+        val cx = x + s / 2f
+        when (icon) {
+            Act.Icon.EARBUDS -> {
+                for (k in 0..1) {
+                    val bx = x + s * (if (k == 0) 0.30f else 0.70f)
+                    val dir = if (k == 0) -1f else 1f
+                    c.drawCircle(bx, y + s * 0.30f, s * 0.19f, fill)
+                    c.drawRoundRect(bx + dir * s * 0.04f - s * 0.065f, y + s * 0.30f,
+                        bx + dir * s * 0.04f + s * 0.065f, y + s * 0.95f, s * 0.065f, s * 0.065f, fill)
+                    fill.color = 0xFF555555.toInt()
+                    c.drawCircle(bx - dir * s * 0.06f, y + s * 0.27f, s * 0.05f, fill)
+                    fill.color = color
+                }
+            }
+            Act.Icon.HEADPHONES -> {
+                line.strokeWidth = s * 0.10f
+                c.drawArc(x + s * 0.14f, y + s * 0.08f, x + s * 0.86f, y + s * 0.85f, 180f, 180f, false, line)
+                c.drawRoundRect(x + s * 0.06f, y + s * 0.48f, x + s * 0.32f, y + s * 0.96f, s * 0.09f, s * 0.09f, fill)
+                c.drawRoundRect(x + s * 0.68f, y + s * 0.48f, x + s * 0.94f, y + s * 0.96f, s * 0.09f, s * 0.09f, fill)
+            }
+            Act.Icon.SPEAKER -> {
+                c.drawRoundRect(x + s * 0.2f, y, x + s * 0.8f, y + s, s * 0.12f, s * 0.12f, fill)
+                fill.color = Color.BLACK
+                c.drawCircle(cx, y + s * 0.64f, s * 0.19f, fill)
+                c.drawCircle(cx, y + s * 0.24f, s * 0.08f, fill)
+                fill.color = color
+                c.drawCircle(cx, y + s * 0.64f, s * 0.07f, fill)
+            }
+            Act.Icon.BOLT -> drawBolt(c, x, y, s, color)
+            Act.Icon.MOON -> {
+                val cy = y + s / 2f
+                val a = Path().apply { addCircle(cx, cy, s * 0.45f, Path.Direction.CW) }
+                val b = Path().apply { addCircle(cx + s * 0.24f, cy - s * 0.18f, s * 0.38f, Path.Direction.CW) }
+                a.op(b, Path.Op.DIFFERENCE)
+                c.drawPath(a, fill)
+            }
+            Act.Icon.BELL, Act.Icon.BELL_OFF -> {
+                path.reset()
+                path.moveTo(cx - s * 0.38f, y + s * 0.78f)
+                path.lineTo(cx - s * 0.30f, y + s * 0.66f)
+                path.lineTo(cx - s * 0.30f, y + s * 0.42f)
+                path.cubicTo(cx - s * 0.30f, y + s * 0.10f, cx + s * 0.30f, y + s * 0.10f, cx + s * 0.30f, y + s * 0.42f)
+                path.lineTo(cx + s * 0.30f, y + s * 0.66f)
+                path.lineTo(cx + s * 0.38f, y + s * 0.78f)
+                path.close()
+                c.drawPath(path, fill)
+                c.drawCircle(cx, y + s * 0.88f, s * 0.08f, fill)
+                c.drawCircle(cx, y + s * 0.11f, s * 0.06f, fill)
+                if (icon == Act.Icon.BELL_OFF) {
+                    line.strokeWidth = s * 0.16f
+                    line.color = Color.BLACK
+                    c.drawLine(x + s * 0.08f, y + s * 0.06f, x + s * 0.92f, y + s * 0.96f, line)
+                    line.strokeWidth = s * 0.08f
+                    line.color = color
+                    c.drawLine(x + s * 0.08f, y + s * 0.06f, x + s * 0.92f, y + s * 0.96f, line)
+                }
+            }
+            Act.Icon.VIBRATE -> {
+                line.strokeWidth = s * 0.08f
+                c.drawRoundRect(cx - s * 0.17f, y + s * 0.08f, cx + s * 0.17f, y + s * 0.92f, s * 0.07f, s * 0.07f, line)
+                for (d in listOf(-1f, 1f)) {
+                    c.drawLine(cx + d * s * 0.32f, y + s * 0.32f, cx + d * s * 0.32f, y + s * 0.68f, line)
+                    c.drawLine(cx + d * s * 0.45f, y + s * 0.40f, cx + d * s * 0.45f, y + s * 0.60f, line)
+                }
+            }
+            Act.Icon.FACE -> {
+                line.strokeWidth = s * 0.075f
+                val k = s * 0.24f
+                val l = x + s * 0.06f; val t = y + s * 0.06f; val r = x + s * 0.94f; val b = y + s * 0.94f
+                // coins façon Face ID
+                c.drawLine(l, t + k, l, t, line); c.drawLine(l, t, l + k, t, line)
+                c.drawLine(r - k, t, r, t, line); c.drawLine(r, t, r, t + k, line)
+                c.drawLine(l, b - k, l, b, line); c.drawLine(l, b, l + k, b, line)
+                c.drawLine(r - k, b, r, b, line); c.drawLine(r, b, r, b - k, line)
+                // yeux, nez, sourire
+                c.drawLine(cx - s * 0.17f, y + s * 0.36f, cx - s * 0.17f, y + s * 0.44f, line)
+                c.drawLine(cx + s * 0.17f, y + s * 0.36f, cx + s * 0.17f, y + s * 0.44f, line)
+                c.drawLine(cx + s * 0.02f, y + s * 0.36f, cx + s * 0.02f, y + s * 0.56f, line)
+                c.drawLine(cx + s * 0.02f, y + s * 0.56f, cx - s * 0.05f, y + s * 0.56f, line)
+                c.drawArc(cx - s * 0.2f, y + s * 0.48f, cx + s * 0.2f, y + s * 0.74f, 30f, 120f, false, line)
+            }
+        }
+    }
+
+    private fun drawBatteryIcon(c: Canvas, x: Float, y: Float, w: Float, h: Float, pct: Int, color: Int) {
+        val r = h * 0.28f
+        fill.color = (color and 0x00FFFFFF) or 0x55000000
+        c.drawRoundRect(x, y, x + w - h * 0.14f, y + h, r, r, fill)
+        fill.color = color
+        c.drawRoundRect(x + w - h * 0.12f, y + h * 0.32f, x + w, y + h * 0.68f, h * 0.06f, h * 0.06f, fill)
+        val inner = (w - h * 0.14f - h * 0.2f) * (if (pct < 0) 1f else pct.coerceIn(4, 100) / 100f)
+        c.drawRoundRect(x + h * 0.1f, y + h * 0.1f, x + h * 0.1f + inner, y + h * 0.9f, r * 0.7f, r * 0.7f, fill)
+    }
+
+    private fun drawLock(c: Canvas, x: Float, y: Float, s: Float, color: Int, open: Float) {
+        fill.color = color
+        line.color = color
+        line.strokeWidth = s * 0.11f
+        c.drawRoundRect(x + s * 0.16f, y + s * 0.46f, x + s * 0.84f, y + s, s * 0.12f, s * 0.12f, fill)
+        val lift = open * s * 0.2f
+        val ox = open * s * 0.12f
+        path.reset()
+        path.moveTo(x + s * 0.30f + ox, y + s * 0.48f - lift)
+        path.lineTo(x + s * 0.30f + ox, y + s * 0.30f - lift)
+        path.arcTo(x + s * 0.30f + ox, y + s * 0.04f - lift, x + s * 0.70f + ox, y + s * 0.50f - lift, 180f, 180f, false)
+        path.lineTo(x + s * 0.70f + ox, y + s * 0.48f - lift * 2.2f)
+        c.drawPath(path, line)
     }
 
     private fun drawArt(c: Canvas, x: Float, y: Float, s: Float, radius: Float) {

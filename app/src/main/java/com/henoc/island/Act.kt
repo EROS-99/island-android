@@ -1,0 +1,29 @@
+package com.henoc.island
+
+import android.graphics.Color
+import android.os.SystemClock
+
+/** Une « activité » courte affichée dans la pilule (écouteurs, batterie, Ne pas déranger…). */
+data class Act(
+    val icon: Icon?,
+    val iconColor: Int = Color.WHITE,
+    val left: String? = null,
+    val right: Right = Right.NONE,
+    val rightText: String? = null,
+    val color: Int = Color.WHITE,
+    val percent: Int = -1,
+    val wide: Boolean = true,
+    val tag: String? = null,
+    val start: Long = SystemClock.uptimeMillis(),
+) {
+    enum class Icon { EARBUDS, HEADPHONES, SPEAKER, BOLT, MOON, BELL, BELL_OFF, VIBRATE, FACE }
+    enum class Right { NONE, TEXT, RING, BATTERY, LOCK_CLOSED, LOCK_OPEN }
+
+    companion object {
+        const val GREEN = 0xFF30D158.toInt()
+        const val RED = 0xFFFF453A.toInt()
+        const val PURPLE = 0xFFBF5AF2.toInt()
+        const val GREY = 0xFF98989F.toInt()
+        fun levelColor(p: Int) = if (p in 0..20) RED else GREEN
+    }
+}
