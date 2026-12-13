@@ -33,6 +33,7 @@ class IslandService : AccessibilityService() {
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         view?.reloadPrefs()
         applyPosition()
+        HeadsUp.apply(this)
     }
 
     private val battery = object : BroadcastReceiver() {
@@ -82,6 +83,7 @@ class IslandService : AccessibilityService() {
         super.onServiceConnected()
         running = true
         A11yGuard.clearAlert(this)
+        HeadsUp.apply(this)
         val w = getSystemService(WindowManager::class.java) ?: return
         wm = w
 
@@ -155,6 +157,7 @@ class IslandService : AccessibilityService() {
 
     override fun onDestroy() {
         running = false
+        HeadsUp.restore(this)   // Island coupé → on rend les bannières au système
         h.removeCallbacksAndMessages(null)
         try { unregisterReceiver(battery) } catch (_: Exception) {}
         Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(prefListener)

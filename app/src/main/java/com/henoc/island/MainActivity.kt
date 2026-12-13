@@ -120,6 +120,18 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, on -> Prefs.sp(this@MainActivity).edit().putBoolean(Prefs.NOTIFS, on).apply() }
         }
         root.addView(sw)
+        root.addView(Switch(this).apply {
+            text = "Masquer les bannières du système (seule Island s'affiche)"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            isChecked = Prefs.hideHeadsUp(this@MainActivity)
+            setPadding(0, dp(12), 0, dp(4))
+            setOnCheckedChangeListener { _, on ->
+                Prefs.sp(this@MainActivity).edit().putBoolean(Prefs.HIDE_HEADSUP, on).apply()
+                HeadsUp.apply(this@MainActivity)
+            }
+        })
+        root.addView(text("Les notifications restent dans le volet. Les anciennes (plus de 5 min) ne s'affichent plus dans Island.", 13f, grey))
         button("Tester une notification", secondary = true) {
             IslandBus.notify(
                 NotifInfo(

@@ -8,7 +8,10 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
+import android.os.Parcelable
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -20,6 +23,7 @@ class NotifListener : NotificationListenerService() {
     private var controller: MediaController? = null
     private val main = Handler(Looper.getMainLooper())
     private val seen = HashMap<String, String>()
+    private val recent = LinkedHashSet<String>()
 
     private var lastMeta: MediaMetadata? = null
     private var lastArt: Bitmap? = null
@@ -139,12 +143,35 @@ class NotifListener : NotificationListenerService() {
         if (rankingMap.getRanking(sbn.key, r) && r.importance < NotificationManager.IMPORTANCE_DEFAULT) return
 
         val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return
-        val text = (n.extras.getCharSequence(Notification.EXTRA_TEXT)
+
+        // Messagerie (WhatsApp, Telegram…) : on ne prend que le DERNIER message et son heure
+        val msgs = if (Build.VERSION.SDK_INT >= 33)
+            n.extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable::class.java)
+        else @Suppress("DEPRECATION") n.extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        val last = msgs?.lastOrNull() as? Bundle
+        val lastTime = last?.getLong("time") ?: 0L
+        val lastText = last?.getCharSequence("text")?.toString()
+
+        val text = lastText ?: (n.extras.getCharSequence(Notification.EXTRA_TEXT)
             ?: n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString() ?: ""
 
-        // Évite d'afficher 10 fois la même notif mise à jour
-        val sig = "$title|$text"
-        if (seen[sbn.key] == sig) return
+        // Heure réelle de l'événement : dernier message > champ « when » > heure de publication
+        val eventTime = when {
+            lastTime > 0 -> lastTime
+            n.`when` > 0 && n.`when` <= System.currentTimeMillis() + 60_000 -> n.`when`
+            else -> sbn.postTime
+        }
+        // Plus de 5 minutes : c'est une ancienne notif republiée (réaction, mise à jour…) → on ignore
+        if (System.currentTimeMillis() - eventTime > 5 * 60_000L) return
+
+        // Mise à jour silencieuse d'une notif déjà vue (sans nouveau message) → on ignore
+        if (n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0 && lastTime == 0L && seen.containsKey(sbn.key)) return
+
+        // Jamais deux fois le même contenu, même si l'appli le republie sous une autre clé
+        val sig = "${sbn.packageName}|$title|$text"
+        if (recent.contains(sig) || seen[sbn.key] == sig) return
+        recent.add(sig)
+        if (recent.size > 400) recent.remove(recent.first())
         if (seen.size > 300) seen.clear()
         seen[sbn.key] = sig
 
@@ -160,6 +187,6 @@ class NotifListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        seen.remove(sbn.key)
+        // On garde la mémoire : une notif supprimée puis republiée ne doit pas réapparaître
     }
 }

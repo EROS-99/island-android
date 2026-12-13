@@ -68,6 +68,7 @@ object Prefs {
     const val Y = "y"
     const val X = "x"
     const val NOTIFS = "notifs"
+    const val HIDE_HEADSUP = "hide_headsup"
 
     fun sp(c: Context) = c.getSharedPreferences(NAME, Context.MODE_PRIVATE)
     fun width(c: Context) = sp(c).getInt(W, 120)
@@ -75,4 +76,28 @@ object Prefs {
     fun offsetY(c: Context) = sp(c).getInt(Y, 10)
     fun offsetX(c: Context) = sp(c).getInt(X, 0)
     fun notifs(c: Context) = sp(c).getBoolean(NOTIFS, true)
+    fun hideHeadsUp(c: Context) = sp(c).getBoolean(HIDE_HEADSUP, true)
+}
+
+/**
+ * Masque les bannières (heads-up) du système pour ne garder que la pilule Island.
+ * Les notifications restent dans le volet, avec son et vibration.
+ * Nécessite WRITE_SECURE_SETTINGS (déjà accordée via ADB).
+ */
+object HeadsUp {
+    private const val KEY = "heads_up_notifications_enabled"
+
+    fun apply(c: Context) {
+        val hide = Prefs.notifs(c) && Prefs.hideHeadsUp(c)
+        set(c, enabled = !hide)
+    }
+
+    fun restore(c: Context) = set(c, enabled = true)
+
+    private fun set(c: Context, enabled: Boolean) {
+        if (!A11yGuard.canAutoFix(c)) return
+        try {
+            android.provider.Settings.Global.putInt(c.contentResolver, KEY, if (enabled) 1 else 0)
+        } catch (_: Exception) {}
+    }
 }
