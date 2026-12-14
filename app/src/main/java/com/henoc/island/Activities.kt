@@ -142,6 +142,8 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
 
                 NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
                     lastDnd = SystemClock.uptimeMillis()
+                    // Effet de bord du bouton Sonnerie/Vibreur : on n'affiche rien
+                    if (SystemClock.uptimeMillis() - Controls.lastRingerChange < 1500) return
                     val f = c.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter
                     val on = f != null && f != NotificationManager.INTERRUPTION_FILTER_ALL &&
                         f != NotificationManager.INTERRUPTION_FILTER_UNKNOWN

@@ -346,6 +346,7 @@ class IslandView(
         val to = p.indexOf(m)
         slideFrom = if (from >= 0 && to >= 0 && to != from) (if (to > from) dp(48f) else -dp(48f)) else 0f
         expanded = m
+        lastPage = m
         refresh()
     }
 
@@ -371,8 +372,13 @@ class IslandView(
 
     private var preferMusic = false
 
+    /** Dernier onglet utilisé : la pilule s'y rouvre. */
+    private var lastPage: Mode? = null
+
     private fun defaultPage() = when {
         mode == Mode.TIMER -> Mode.X_TIMER
+        mode == Mode.MUSIC -> Mode.X_MUSIC
+        lastPage != null -> lastPage!!
         IslandBus.media != null -> Mode.X_MUSIC
         else -> Mode.X_INFO
     }

@@ -2,7 +2,6 @@ package com.henoc.island
 
 import android.accessibilityservice.AccessibilityService
 import android.app.NotificationManager
-import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
@@ -17,6 +16,7 @@ import android.provider.Settings
 /** Raccourcis de l'onglet « Contrôles ». */
 object Controls {
     var service: AccessibilityService? = null
+    @Volatile var lastRingerChange = 0L
     @Volatile var torchOn = false
         private set
     private var torchId: String? = null
@@ -50,15 +50,18 @@ object Controls {
         try { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
     }
 
-    fun wifi(c: Context) = open(c, Intent(Settings.Panel.ACTION_WIFI))
-    fun data(c: Context) = open(c, Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
-
-    fun bluetooth(c: Context) {
-        if (!btOn(c)) {
-            try { open(c, Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)); return } catch (_: Exception) {}
-        }
-        open(c, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    private fun tile(labels: List<String>, fallback: () -> Unit) {
+        val s = service as? IslandService
+        if (s != null) s.toggleQsTile(labels, fallback) else fallback()
     }
+
+    fun wifi(c: Context) = tile(listOf("wi-fi", "wifi", "wlan")) { open(c, Intent(Settings.Panel.ACTION_WIFI)) }
+
+    fun data(c: Context) = tile(listOf("données mobiles", "données cellulaires", "mobile data", "cellular data", "données")) {
+        open(c, Intent(Settings.ACTION_DATA_ROAMING_SETTINGS))
+    }
+
+    fun bluetooth(c: Context) = tile(listOf("bluetooth")) { open(c, Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
 
     fun torch(c: Context) {
         try {
@@ -76,17 +79,18 @@ object Controls {
         else open(c, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
     }
 
-    /** Sonnerie → Vibreur → Silencieux → Sonnerie */
+    /** Sonnerie ↔ Vibreur (sans jamais toucher à Ne pas déranger). */
     fun cycleRinger(c: Context) {
         val am = c.getSystemService(AudioManager::class.java) ?: return
-        val next = when (am.ringerMode) {
-            AudioManager.RINGER_MODE_NORMAL -> AudioManager.RINGER_MODE_VIBRATE
-            AudioManager.RINGER_MODE_VIBRATE -> AudioManager.RINGER_MODE_SILENT
-            else -> AudioManager.RINGER_MODE_NORMAL
-        }
-        try { am.ringerMode = next } catch (_: SecurityException) {
-            open(c, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-        }
+        val dndBefore = dndOn(c)
+        lastRingerChange = android.os.SystemClock.uptimeMillis()
+        val next = if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL) AudioManager.RINGER_MODE_VIBRATE
+        else AudioManager.RINGER_MODE_NORMAL
+        try { am.ringerMode = next } catch (_: SecurityException) { return }
+        // Certains téléphones activent Ne pas déranger en même temps : on l'annule
+        if (!dndBefore) main.postDelayed({
+            if (dndOn(c)) NotifListener.instance?.requestInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
+        }, 350)
     }
 
     fun screenshot() {
