@@ -50,18 +50,14 @@ object Controls {
         try { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
     }
 
-    private fun tile(labels: List<String>, fallback: () -> Unit) {
-        val s = service as? IslandService
-        if (s != null) s.toggleQsTile(labels, fallback) else fallback()
-    }
+    // Simple : chaque bouton ouvre la page de réglages ; sa couleur suit l'état réel
+    fun wifi(c: Context) = open(c, Intent(Settings.ACTION_WIFI_SETTINGS))
+    fun bluetooth(c: Context) = open(c, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    fun data(c: Context) = open(c, Intent(Settings.ACTION_DATA_ROAMING_SETTINGS))
 
-    fun wifi(c: Context) = tile(listOf("wi-fi", "wifi", "wlan")) { open(c, Intent(Settings.Panel.ACTION_WIFI)) }
-
-    fun data(c: Context) = tile(listOf("données mobiles", "données cellulaires", "mobile data", "cellular data", "données")) {
-        open(c, Intent(Settings.ACTION_DATA_ROAMING_SETTINGS))
-    }
-
-    fun bluetooth(c: Context) = tile(listOf("bluetooth")) { open(c, Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+    fun dataOn(c: Context): Boolean = try {
+        Settings.Global.getInt(c.contentResolver, "mobile_data", 0) == 1
+    } catch (_: Exception) { false }
 
     fun torch(c: Context) {
         try {

@@ -17,7 +17,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 
 /** Service d'accessibilité : sert uniquement à afficher la pilule au-dessus de la barre d'état. */
 class IslandService : AccessibilityService() {
@@ -164,60 +163,6 @@ class IslandService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
-    /**
-     * Ouvre les réglages rapides, appuie sur la tuile dont le nom correspond, puis referme le volet.
-     * C'est le seul moyen pour une appli d'activer/désactiver vraiment le Bluetooth ou les données.
-     */
-    fun toggleQsTile(labels: List<String>, onFail: () -> Unit) {
-        performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
-        var tries = 0
-        val attempt = object : Runnable {
-            override fun run() {
-                val n = findTile(labels)
-                if (n != null) {
-                    clickUp(n)
-                    h.postDelayed({ closeShade() }, 450)
-                } else if (++tries < 5) {
-                    h.postDelayed(this, 250)
-                } else {
-                    closeShade()
-                    onFail()
-                }
-            }
-        }
-        h.postDelayed(attempt, 450)
-    }
-
-    private fun closeShade() {
-        if (Build.VERSION.SDK_INT >= 31) performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
-        else performGlobalAction(GLOBAL_ACTION_BACK)
-    }
-
-    private fun findTile(labels: List<String>): AccessibilityNodeInfo? {
-        val wanted = labels.map { it.lowercase() }
-        val roots = try { windows.mapNotNull { it.root } } catch (_: Exception) { emptyList() } +
-            listOfNotNull(try { rootInActiveWindow } catch (_: Exception) { null })
-        for (root in roots) {
-            val queue = ArrayDeque<AccessibilityNodeInfo>()
-            queue += root
-            var seen = 0
-            while (queue.isNotEmpty() && seen < 2000) {
-                val n = queue.removeFirst()
-                seen++
-                val texts = listOfNotNull(n.text?.toString(), n.contentDescription?.toString())
-                    .map { it.lowercase().replace('‑', '-').trim() }
-                if (texts.any { t -> wanted.any { t.startsWith(it) } }) return n
-                for (i in 0 until n.childCount) n.getChild(i)?.let { queue += it }
-            }
-        }
-        return null
-    }
-
-    private fun clickUp(n: AccessibilityNodeInfo) {
-        var x: AccessibilityNodeInfo? = n
-        while (x != null && !x.isClickable) x = x.parent
-        (x ?: n).performAction(AccessibilityNodeInfo.ACTION_CLICK)
-    }
     override fun onInterrupt() {}
 
     override fun onDestroy() {

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Island</string>
-    <string name="a11y_desc">Affiche la pilule Island autour de la caméra (musique, notifications, batterie, minuteur). L\'accès au contenu de l\'écran sert uniquement à appuyer sur les tuiles Wi‑Fi, Bluetooth et Données des réglages rapides quand tu le demandes depuis l\'onglet Contrôles.</string>
+    <string name="a11y_desc">Affiche la pilule Island autour de la caméra (musique, notifications, batterie, minuteur). Island ne lit pas le contenu de ton écran.</string>
 </resources>

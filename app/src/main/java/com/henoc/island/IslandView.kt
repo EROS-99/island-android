@@ -704,7 +704,7 @@ class IslandView(
         val buttons = listOf(
             B(Act.Icon.WIFI, "Wi‑Fi", Controls.wifiOn(ctx), blue, { Controls.wifi(ctx); collapse() }),
             B(Act.Icon.BLUETOOTH, "Bluetooth", Controls.btOn(ctx), blue, { Controls.bluetooth(ctx); collapse() }),
-            B(Act.Icon.DATA, "Données", false, blue, { Controls.data(ctx); collapse() }),
+            B(Act.Icon.DATA, "Données", Controls.dataOn(ctx), Act.GREEN, { Controls.data(ctx); collapse() }),
             B(Act.Icon.TORCH, "Torche", Controls.torchOn, yellow, { Controls.torch(ctx) }),
             B(Act.Icon.MOON, "Ne pas déranger", Controls.dndOn(ctx), Act.PURPLE, { Controls.dnd(ctx) }),
             B(ringIcon, ringLabel, ring != AudioManager.RINGER_MODE_NORMAL,
