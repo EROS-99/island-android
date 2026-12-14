@@ -103,6 +103,11 @@ class MainActivity : Activity() {
             ).apply { setTextIsSelectable(true) }
         )
 
+        // --- Apparence
+        section("Apparence")
+        slider("Taille des panneaux ouverts", Prefs.SCALE, 70, 130, Prefs.scale(this), "%")
+        slider("Opacité de la pilule", Prefs.OPACITY, 30, 100, Prefs.opacity(this), "%")
+
         // --- Réglages
         section("Position et taille")
         root.addView(text("Aligne la pilule sur la caméra de ton téléphone.", 13f, grey))
@@ -165,7 +170,7 @@ class MainActivity : Activity() {
         root.addView(
             text(
                 "Astuce : touche la pilule pour l'ouvrir (musique, minuteur, heure et batterie). " +
-                    "En haut de la pilule ouverte, touche les onglets Musique, Minuteur ou Infos (ou glisse à gauche/droite). Touche ailleurs ou glisse vers le haut pour la refermer.",
+                    "En haut de la pilule ouverte, touche les onglets Musique, Minuteur, Contrôles ou Infos (ou glisse à gauche/droite). Touche ailleurs ou glisse vers le haut pour la refermer.",
                 13f, grey,
             ).apply { setPadding(0, dp(24), 0, 0) }
         )
@@ -297,8 +302,8 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun slider(label: String, key: String, min: Int, max: Int, value: Int) {
-        val lbl = text("$label : $value dp", 15f, Color.WHITE).apply { setPadding(0, dp(12), 0, 0) }
+    private fun slider(label: String, key: String, min: Int, max: Int, value: Int, unit: String = "dp") {
+        val lbl = text("$label : $value $unit", 15f, Color.WHITE).apply { setPadding(0, dp(12), 0, 0) }
         root.addView(lbl)
         root.addView(SeekBar(this).apply {
             this.min = min
@@ -306,7 +311,7 @@ class MainActivity : Activity() {
             progress = value
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
-                    lbl.text = "$label : $p dp"
+                    lbl.text = "$label : $p $unit"
                     if (fromUser) Prefs.sp(this@MainActivity).edit().putInt(key, p).apply()
                 }
                 override fun onStartTrackingTouch(sb: SeekBar) {}

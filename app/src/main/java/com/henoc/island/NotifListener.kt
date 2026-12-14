@@ -19,6 +19,11 @@ import android.service.notification.StatusBarNotification
 /** Récupère les notifications et la musique en cours (Spotify, YouTube Music, Boomplay…). */
 class NotifListener : NotificationListenerService() {
 
+    companion object {
+        @Volatile var instance: NotifListener? = null
+            private set
+    }
+
     private var msm: MediaSessionManager? = null
     private var controller: MediaController? = null
     private val main = Handler(Looper.getMainLooper())
@@ -51,6 +56,7 @@ class NotifListener : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
+        instance = this
         main.removeCallbacks(guard)
         main.postDelayed(guard, 15_000)
         val m = getSystemService(MediaSessionManager::class.java) ?: return
@@ -63,6 +69,7 @@ class NotifListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        if (instance === this) instance = null
         main.removeCallbacks(guard)
         try { msm?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) {}
         controller?.unregisterCallback(cb)

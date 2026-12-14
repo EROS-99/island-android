@@ -18,7 +18,7 @@ data class Act(
     val start: Long = SystemClock.uptimeMillis(),
 ) {
     enum class Anim { IN, OUT }
-    enum class Icon { EARBUDS, HEADPHONES, SPEAKER, BOLT, MOON, BELL, BELL_OFF, VIBRATE, FACE }
+    enum class Icon { EARBUDS, HEADPHONES, SPEAKER, BOLT, MOON, BELL, BELL_OFF, VIBRATE, FACE, WIFI, BLUETOOTH, DATA, TORCH, SCREENSHOT }
     enum class Right { NONE, TEXT, RING, BATTERY, LOCK_CLOSED, LOCK_OPEN }
 
     companion object {

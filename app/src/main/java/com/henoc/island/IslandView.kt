@@ -40,7 +40,7 @@ class IslandView(
     private val onResize: (Int, Int) -> Unit,
 ) : View(context), IslandBus.Listener {
 
-    enum class Mode { IDLE, MUSIC, TIMER, CHARGE, ACT, NOTIF, X_MUSIC, X_TIMER, X_INFO }
+    enum class Mode { IDLE, MUSIC, TIMER, CHARGE, ACT, NOTIF, X_MUSIC, X_TIMER, X_CTRL, X_INFO }
 
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
@@ -100,9 +100,13 @@ class IslandView(
         isHapticFeedbackEnabled = true
     }
 
+    private var panelScale = 1f
+
     fun reloadPrefs(initial: Boolean = false) {
         baseW = dp(Prefs.width(context).toFloat())
         baseH = dp(Prefs.height(context).toFloat())
+        panelScale = Prefs.scale(context) / 100f
+        bg.alpha = (Prefs.opacity(context) * 255 / 100).coerceIn(40, 255)
         if (initial) {
             val (w, hh) = sizeFor(Mode.IDLE); curW = w; curH = hh
         } else {
@@ -112,20 +116,25 @@ class IslandView(
         }
     }
 
+    /** Échelle des panneaux, limitée pour qu'ils tiennent toujours dans la largeur de l'écran. */
+    private fun effScale() = min(panelScale, (resources.displayMetrics.widthPixels - dp(16f)) / dp(372f))
+
     fun currentSize() = curW.roundToInt() to curH.roundToInt()
 
     // ------------------------------------------------------------------ états
 
     private fun sizeFor(m: Mode): Pair<Float, Float> {
         val maxW = resources.displayMetrics.widthPixels - dp(16f)
+        val k = effScale()
         val (w, hh) = when (m) {
             Mode.IDLE -> baseW to baseH
             Mode.MUSIC, Mode.TIMER -> (baseW + dp(100f)) to baseH
             Mode.ACT -> (if (act?.wide == false) baseW + dp(56f) else baseW + dp(118f)) to baseH
             Mode.CHARGE -> (baseW + dp(64f)) to baseH
-            Mode.NOTIF -> dp(352f) to dp(76f)
-            Mode.X_MUSIC -> dp(372f) to (dp(178f) + header())
-            Mode.X_TIMER, Mode.X_INFO -> dp(352f) to (dp(134f) + header())
+            Mode.NOTIF -> dp(352f) * k to dp(76f) * k
+            Mode.X_MUSIC -> dp(372f) * k to (dp(178f) + header()) * k
+            Mode.X_CTRL -> dp(352f) * k to (dp(172f) + header()) * k
+            Mode.X_TIMER, Mode.X_INFO -> dp(352f) * k to (dp(134f) + header()) * k
         }
         return min(w, maxW) to hh
     }
@@ -168,7 +177,7 @@ class IslandView(
     private fun needsFrames() =
         ((mode == Mode.MUSIC || mode == Mode.X_MUSIC) && IslandBus.media?.playing == true) ||
             (mode == Mode.ACT && SystemClock.uptimeMillis() - (act?.start ?: 0L) < 900) ||
-            mode == Mode.CHARGE
+            mode == Mode.CHARGE || mode == Mode.X_CTRL || mode == Mode.X_INFO
 
     // ------------------------------------------------------------------ événements
 
@@ -327,7 +336,8 @@ class IslandView(
     override fun performClick(): Boolean { super.performClick(); return true }
 
     /** Pages disponibles quand la pilule est ouverte. */
-    private fun pages(): List<Mode> = listOf(Mode.X_MUSIC, Mode.X_TIMER, Mode.X_INFO)
+    private fun pages(): List<Mode> = listOf(Mode.X_MUSIC, Mode.X_TIMER, Mode.X_CTRL, Mode.X_INFO)
+    private fun isPanel(m: Mode) = m == Mode.X_MUSIC || m == Mode.X_TIMER || m == Mode.X_CTRL || m == Mode.X_INFO
 
     /** Change de page ouverte avec un petit glissé d'entrée. */
     private fun goTo(m: Mode) {
@@ -376,7 +386,7 @@ class IslandView(
                 temp = null; notif = null
                 refresh()
             }
-            Mode.X_MUSIC, Mode.X_TIMER, Mode.X_INFO -> {
+            Mode.X_MUSIC, Mode.X_TIMER, Mode.X_CTRL, Mode.X_INFO -> {
                 val hit = hits.firstOrNull { it.first.contains(x, y) }
                 if (hit != null) {
                     hit.second()
@@ -411,40 +421,51 @@ class IslandView(
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val hh = height.toFloat()
-        val expandedMode = mode == Mode.X_MUSIC || mode == Mode.X_TIMER || mode == Mode.X_INFO
-        val r = min(hh / 2f, if (expandedMode || mode == Mode.NOTIF) dp(48f) else dp(40f))
+        val panel = isPanel(mode)
+        // Les panneaux ouverts et les notifs suivent le réglage « Taille des panneaux »
+        val k = if (panel || mode == Mode.NOTIF) effScale() else 1f
+        val r = min(hh / 2f, if (panel || mode == Mode.NOTIF) dp(48f) * k else dp(40f))
         c.drawRoundRect(0f, 0f, w, hh, r, r, bg)
         hits.clear()
 
         val a = (contentAlpha * 255).toInt().coerceAtLeast(1) // ≥1 : les zones tactiles restent actives
-        run {
-            val save = c.saveLayerAlpha(0f, 0f, w, hh, a)
-            when (mode) {
-                Mode.IDLE -> {}
-                Mode.MUSIC, Mode.TIMER -> drawCompact(c, w, hh)
-                Mode.ACT -> drawAct(c, w, hh)
-                Mode.CHARGE -> drawChargeIdle(c, w, hh)
-                Mode.NOTIF -> drawNotif(c, w, hh)
-                Mode.X_MUSIC, Mode.X_TIMER, Mode.X_INFO -> {
-                    drawTabs(c, w)
-                    val n0 = hits.size
-                    val top = header()
-                    val shift = slideFrom * (1f - contentAlpha) + dragX
-                    c.save()
-                    c.translate(shift, top)
-                    when (mode) {
-                        Mode.X_MUSIC -> drawXMusic(c, w, hh - top)
-                        Mode.X_TIMER -> drawXTimer(c, w, hh - top)
-                        else -> drawXInfo(c, w, hh - top)
-                    }
-                    c.restore()
-                    for (i in n0 until hits.size) hits[i].first.offset(0f, top)
-                    if (contentAlpha >= 1f) slideFrom = 0f
+        val save = c.saveLayerAlpha(0f, 0f, w, hh, a)
+        c.save()
+        c.scale(k, k)
+        val cw = w / k
+        val ch = hh / k
+        when (mode) {
+            Mode.IDLE -> {}
+            Mode.MUSIC, Mode.TIMER -> drawCompact(c, cw, ch)
+            Mode.ACT -> drawAct(c, cw, ch)
+            Mode.CHARGE -> drawChargeIdle(c, cw, ch)
+            Mode.NOTIF -> drawNotif(c, cw, ch)
+            else -> {
+                drawTabs(c, cw)
+                val n0 = hits.size
+                val top = header()
+                val shift = slideFrom * (1f - contentAlpha) + dragX / k
+                c.save()
+                c.translate(shift, top)
+                when (mode) {
+                    Mode.X_MUSIC -> drawXMusic(c, cw, ch - top)
+                    Mode.X_TIMER -> drawXTimer(c, cw, ch - top)
+                    Mode.X_CTRL -> drawXCtrl(c, cw, ch - top)
+                    else -> drawXInfo(c, cw, ch - top)
                 }
+                c.restore()
+                for (i in n0 until hits.size) hits[i].first.offset(0f, top)
+                if (contentAlpha >= 1f) slideFrom = 0f
             }
-            c.restoreToCount(save)
         }
-        if (needsFrames()) postInvalidateDelayed(if (mode == Mode.CHARGE) 60 else 33)
+        c.restore()
+        c.restoreToCount(save)
+        // zones tactiles en coordonnées écran
+        if (k != 1f) for (hit in hits) hit.first.apply { left *= k; top *= k; right *= k; bottom *= k }
+
+        if (needsFrames()) postInvalidateDelayed(
+            when (mode) { Mode.CHARGE -> 60; Mode.X_CTRL, Mode.X_INFO -> 700; else -> 33 }
+        )
     }
 
     private fun drawCompact(c: Canvas, w: Float, hh: Float) {
@@ -609,50 +630,103 @@ class IslandView(
         c.drawLine(p, by, p + (w - 2 * p) * FocusTimer.progress().coerceIn(0.001f, 1f), by, line)
     }
 
+    /** Infos : heure, date, batterie, stockage, mémoire. */
     private fun drawXInfo(c: Canvas, w: Float, hh: Float) {
         val p = dp(20f)
         val now = Date()
         bigP.textSize = dp(46f)
         bigP.color = Color.WHITE
-        c.drawText(SimpleDateFormat("HH:mm", Locale.FRENCH).format(now), p, dp(68f), bigP)
+        c.drawText(SimpleDateFormat("HH:mm", Locale.FRENCH).format(now), p, dp(62f), bigP)
         subP.textSize = dp(14f)
-        val date = SimpleDateFormat("EEEE d MMMM", Locale.FRENCH).format(now)
-            .replaceFirstChar { it.uppercase() }
-        c.drawText(ellip(date, subP, w - 2 * p - dp(150f)), p, dp(94f), subP)
+        val date = SimpleDateFormat("EEEE d MMMM", Locale.FRENCH).format(now).replaceFirstChar { it.uppercase() }
+        c.drawText(ellip(date, subP, w / 2f - p), p, dp(88f), subP)
 
-        // Batterie
-        if (batteryLevel >= 0) {
-            val bw = dp(26f); val bh = dp(13f)
-            val bx = w - p - bw - dp(3f); val bt = p + dp(4f)
-            line.strokeWidth = dp(1.3f); line.color = grey
-            c.drawRoundRect(bx, bt, bx + bw, bt + bh, dp(3.5f), dp(3.5f), line)
-            fill.color = grey
-            c.drawRoundRect(bx + bw + dp(1f), bt + bh * 0.3f, bx + bw + dp(3f), bt + bh * 0.7f, dp(1f), dp(1f), fill)
-            fill.color = when { charging -> green; batteryLevel <= 20 -> red; else -> Color.WHITE }
-            val inner = (bw - dp(4f)) * batteryLevel / 100f
-            c.drawRoundRect(bx + dp(2f), bt + dp(2f), bx + dp(2f) + inner, bt + bh - dp(2f), dp(2f), dp(2f), fill)
-            titleP.textSize = dp(14f)
-            titleP.textAlign = Paint.Align.RIGHT
-            titleP.color = if (charging) green else Color.WHITE
-            c.drawText("$batteryLevel %", bx - dp(8f), bt + bh - dp(1f), titleP)
-            titleP.textAlign = Paint.Align.LEFT
-            titleP.color = Color.WHITE
-        }
-
-        // Bouton focus
-        val br = RectF(w - p - dp(142f), hh - p - dp(40f), w - p, hh - p)
-        fill.color = 0x40FF9F0A
-        c.drawRoundRect(br, dp(20f), dp(20f), fill)
+        // Colonne de droite
+        val rx = w - p
         titleP.textSize = dp(14f)
-        titleP.color = orange
-        titleP.textAlign = Paint.Align.CENTER
-        val timerOn = FocusTimer.active
-        c.drawText(if (timerOn) "Voir le minuteur" else "Focus 25 min", br.centerX(), br.centerY() + dp(5f), titleP)
-        titleP.textAlign = Paint.Align.LEFT
+        titleP.textAlign = Paint.Align.RIGHT
+        subP.textSize = dp(12f)
+        subP.textAlign = Paint.Align.RIGHT
+
+        if (batteryLevel >= 0) {
+            val col = when { charging -> green; batteryLevel <= 20 -> red; else -> Color.WHITE }
+            val bw = dp(26f); val bh = dp(13f)
+            drawBatteryIcon(c, rx - bw, dp(18f), bw, bh, batteryLevel, col)
+            titleP.color = col
+            c.drawText("$batteryLevel %" + if (charging) " ⚡" else "", rx - bw - dp(8f), dp(30f), titleP)
+        }
         titleP.color = Color.WHITE
-        hits += br to {
-            if (timerOn) goTo(Mode.X_TIMER)
-            else { FocusTimer.start(25); expanded = null; refresh() }
+        val (freeGb, totalGb) = storage()
+        c.drawText("%.0f Go libres".format(freeGb), rx, dp(60f), titleP)
+        c.drawText("Stockage · %.0f Go".format(totalGb), rx, dp(75f), subP)
+        c.drawText("${ramPercent()} %", rx, dp(100f), titleP)
+        c.drawText("Mémoire utilisée", rx, dp(115f), subP)
+
+        titleP.textAlign = Paint.Align.LEFT
+        subP.textAlign = Paint.Align.LEFT
+    }
+
+    private fun storage(): Pair<Double, Double> = try {
+        val st = android.os.StatFs(android.os.Environment.getDataDirectory().path)
+        st.availableBytes / 1e9 to st.totalBytes / 1e9
+    } catch (_: Exception) { 0.0 to 0.0 }
+
+    private fun ramPercent(): Int = try {
+        val mi = android.app.ActivityManager.MemoryInfo()
+        context.getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(mi)
+        if (mi.totalMem > 0) (100 - mi.availMem * 100 / mi.totalMem).toInt() else 0
+    } catch (_: Exception) { 0 }
+
+    /** Contrôles : Wi‑Fi, Bluetooth, données, torche, Ne pas déranger, sonnerie, capture, verrouillage. */
+    private fun drawXCtrl(c: Canvas, w: Float, hh: Float) {
+        val ctx = context
+        val blue = 0xFF0A84FF.toInt()
+        val yellow = 0xFFFFD60A.toInt()
+        val ring = Controls.ringer(ctx)
+        data class B(val icon: Act.Icon?, val label: String, val on: Boolean, val onColor: Int, val action: () -> Unit, val lock: Boolean = false)
+        val ringIcon = when (ring) {
+            AudioManager.RINGER_MODE_SILENT -> Act.Icon.BELL_OFF
+            AudioManager.RINGER_MODE_VIBRATE -> Act.Icon.VIBRATE
+            else -> Act.Icon.BELL
+        }
+        val ringLabel = when (ring) {
+            AudioManager.RINGER_MODE_SILENT -> "Silencieux"
+            AudioManager.RINGER_MODE_VIBRATE -> "Vibreur"
+            else -> "Sonnerie"
+        }
+        val collapse = { expanded = null; refresh() }
+        val buttons = listOf(
+            B(Act.Icon.WIFI, "Wi‑Fi", Controls.wifiOn(ctx), blue, { Controls.wifi(ctx); collapse() }),
+            B(Act.Icon.BLUETOOTH, "Bluetooth", Controls.btOn(ctx), blue, { Controls.bluetooth(ctx); collapse() }),
+            B(Act.Icon.DATA, "Données", false, blue, { Controls.data(ctx); collapse() }),
+            B(Act.Icon.TORCH, "Torche", Controls.torchOn, yellow, { Controls.torch(ctx) }),
+            B(Act.Icon.MOON, "Ne pas déranger", Controls.dndOn(ctx), Act.PURPLE, { Controls.dnd(ctx) }),
+            B(ringIcon, ringLabel, ring != AudioManager.RINGER_MODE_NORMAL,
+                if (ring == AudioManager.RINGER_MODE_SILENT) red else orange, { Controls.cycleRinger(ctx) }),
+            B(Act.Icon.SCREENSHOT, "Capture", false, blue, { collapse(); Controls.screenshot() }),
+            B(null, "Verrouiller", false, blue, { collapse(); Controls.lock() }, lock = true),
+        )
+        val p = dp(12f)
+        val cols = 4
+        val cell = (w - 2 * p) / cols
+        val r = dp(22f)
+        val rowH = dp(78f)
+        buttons.forEachIndexed { i, b ->
+            val cx = p + cell * (i % cols) + cell / 2f
+            val cy = dp(30f) + rowH * (i / cols)
+            fill.color = if (b.on) b.onColor else 0x33FFFFFF
+            c.drawCircle(cx, cy, r, fill)
+            val iconColor = if (b.on && b.onColor == yellow) Color.BLACK else Color.WHITE
+            val s = r * 1.0f
+            if (b.lock) drawLock(c, cx - s / 2f, cy - s / 2f, s, iconColor, 0f)
+            else if (b.icon != null) drawIcon(c, b.icon, cx - s / 2f, cy - s / 2f, s, iconColor)
+            subP.textSize = dp(10.5f)
+            subP.color = if (b.on) Color.WHITE else grey
+            subP.textAlign = Paint.Align.CENTER
+            c.drawText(ellip(b.label, subP, cell - dp(4f)), cx, cy + r + dp(15f), subP)
+            subP.textAlign = Paint.Align.LEFT
+            subP.color = grey
+            hits += RectF(cx - cell / 2f, cy - r - dp(6f), cx + cell / 2f, cy + r + dp(20f)) to { b.action(); invalidate() }
         }
     }
 
@@ -663,16 +737,17 @@ class IslandView(
     private fun tabLabel(m: Mode) = when (m) {
         Mode.X_MUSIC -> "Musique"
         Mode.X_TIMER -> "Minuteur"
+        Mode.X_CTRL -> "Contrôles"
         else -> "Infos"
     }
 
     /** Onglets en haut de la pilule ouverte : de vrais boutons, toujours visibles. */
     private fun drawTabs(c: Canvas, w: Float) {
         val p = pages()
-        subP.textSize = dp(13f)
+        subP.textSize = dp(12.5f)
         val y = dp(21f)
-        val padX = dp(12f)
-        val gap = dp(8f)
+        val padX = dp(10f)
+        val gap = dp(6f)
         val widths = p.map { subP.measureText(tabLabel(it)) + padX * 2 }
         val total = widths.sum() + gap * (p.size - 1)
         var x = w / 2f - total / 2f
@@ -855,6 +930,60 @@ class IslandView(
                     c.drawLine(cx + d * s * 0.32f, y + s * 0.32f, cx + d * s * 0.32f, y + s * 0.68f, line)
                     c.drawLine(cx + d * s * 0.45f, y + s * 0.40f, cx + d * s * 0.45f, y + s * 0.60f, line)
                 }
+            }
+            Act.Icon.WIFI -> {
+                line.strokeWidth = s * 0.10f
+                val by = y + s * 0.86f
+                for ((i, rr) in listOf(0.30f, 0.56f, 0.82f).withIndex()) {
+                    val rad = s * rr * 0.9f
+                    c.drawArc(cx - rad, by - rad, cx + rad, by + rad, -135f, 90f, false, line)
+                    if (i == 0) c.drawCircle(cx, by - s * 0.02f, s * 0.07f, fill)
+                }
+            }
+            Act.Icon.BLUETOOTH -> {
+                line.strokeWidth = s * 0.09f
+                line.strokeJoin = Paint.Join.ROUND
+                path.reset()
+                path.moveTo(cx - s * 0.24f, y + s * 0.30f)
+                path.lineTo(cx + s * 0.22f, y + s * 0.70f)
+                path.lineTo(cx, y + s * 0.92f)
+                path.lineTo(cx, y + s * 0.08f)
+                path.lineTo(cx + s * 0.22f, y + s * 0.30f)
+                path.lineTo(cx - s * 0.24f, y + s * 0.70f)
+                c.drawPath(path, line)
+            }
+            Act.Icon.DATA -> {
+                line.strokeWidth = s * 0.09f
+                val ax = cx - s * 0.18f; val bx = cx + s * 0.18f
+                c.drawLine(ax, y + s * 0.88f, ax, y + s * 0.14f, line)
+                c.drawLine(ax, y + s * 0.12f, ax - s * 0.14f, y + s * 0.28f, line)
+                c.drawLine(ax, y + s * 0.12f, ax + s * 0.14f, y + s * 0.28f, line)
+                c.drawLine(bx, y + s * 0.12f, bx, y + s * 0.86f, line)
+                c.drawLine(bx, y + s * 0.88f, bx - s * 0.14f, y + s * 0.72f, line)
+                c.drawLine(bx, y + s * 0.88f, bx + s * 0.14f, y + s * 0.72f, line)
+            }
+            Act.Icon.TORCH -> {
+                path.reset()
+                path.moveTo(cx - s * 0.28f, y + s * 0.04f)
+                path.lineTo(cx + s * 0.28f, y + s * 0.04f)
+                path.lineTo(cx + s * 0.17f, y + s * 0.34f)
+                path.lineTo(cx - s * 0.17f, y + s * 0.34f)
+                path.close()
+                c.drawPath(path, fill)
+                c.drawRoundRect(cx - s * 0.17f, y + s * 0.38f, cx + s * 0.17f, y + s * 0.97f, s * 0.06f, s * 0.06f, fill)
+                fill.color = if (color == Color.BLACK) 0xFFFFD60A.toInt() else Color.BLACK
+                c.drawCircle(cx, y + s * 0.58f, s * 0.06f, fill)
+                fill.color = color
+            }
+            Act.Icon.SCREENSHOT -> {
+                line.strokeWidth = s * 0.09f
+                val k2 = s * 0.26f
+                val l = x + s * 0.08f; val t = y + s * 0.08f; val rr = x + s * 0.92f; val b = y + s * 0.92f
+                c.drawLine(l, t + k2, l, t, line); c.drawLine(l, t, l + k2, t, line)
+                c.drawLine(rr - k2, t, rr, t, line); c.drawLine(rr, t, rr, t + k2, line)
+                c.drawLine(l, b - k2, l, b, line); c.drawLine(l, b, l + k2, b, line)
+                c.drawLine(rr - k2, b, rr, b, line); c.drawLine(rr, b, rr, b - k2, line)
+                c.drawCircle(cx, y + s / 2f, s * 0.13f, fill)
             }
             Act.Icon.FACE -> {
                 line.strokeWidth = s * 0.075f

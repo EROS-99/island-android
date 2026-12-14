@@ -69,6 +69,8 @@ object Prefs {
     const val X = "x"
     const val NOTIFS = "notifs"
     const val HIDE_HEADSUP = "hide_headsup"
+    const val SCALE = "scale"
+    const val OPACITY = "opacity"
 
     fun sp(c: Context) = c.getSharedPreferences(NAME, Context.MODE_PRIVATE)
     fun width(c: Context) = sp(c).getInt(W, 120)
@@ -77,6 +79,8 @@ object Prefs {
     fun offsetX(c: Context) = sp(c).getInt(X, 0)
     fun notifs(c: Context) = sp(c).getBoolean(NOTIFS, true)
     fun hideHeadsUp(c: Context) = sp(c).getBoolean(HIDE_HEADSUP, true)
+    fun scale(c: Context) = sp(c).getInt(SCALE, 100)
+    fun opacity(c: Context) = sp(c).getInt(OPACITY, 100)
 }
 
 /**

@@ -87,6 +87,8 @@ class IslandService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         running = true
+        Controls.service = this
+        Controls.init(this)
         A11yGuard.clearAlert(this)
         HeadsUp.apply(this)
         val w = getSystemService(WindowManager::class.java) ?: return
@@ -164,6 +166,7 @@ class IslandService : AccessibilityService() {
 
     override fun onDestroy() {
         running = false
+        if (Controls.service === this) Controls.service = null
         HeadsUp.restore(this)   // Island coupé → on rend les bannières au système
         activities.stop()
         h.removeCallbacksAndMessages(null)
