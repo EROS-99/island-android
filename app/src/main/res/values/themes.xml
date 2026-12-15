@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material 3 + couleurs Material You (tirées du fond d'écran sur Android 12+) -->
+    <style name="Theme.Island" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar">
+        <item name="android:fontFamily">@font/gsf</item>
+        <item name="fontFamily">@font/gsf</item>
+        <item name="android:windowLightStatusBar">?attr/isLightTheme</item>
+    </style>
+</resources>

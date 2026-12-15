@@ -11,8 +11,8 @@ android {
         applicationId = "com.henoc.island"
         minSdk = 29
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.3"
+        versionCode = 15
+        versionName = "2.4"
     }
     // Clé de signature permanente (ne JAMAIS la perdre : sans elle, plus de mises à jour possibles)
     val ks = rootProject.file("keystore/island.jks")
@@ -29,7 +29,9 @@ android {
             if (ks.exists()) signingConfig = signingConfigs.getByName("island")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (ks.exists()) signingConfigs.getByName("island") else signingConfigs.getByName("debug")
         }
     }
@@ -38,4 +40,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+}
+
+dependencies {
+    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("com.google.android.material:material:1.14.0")
 }

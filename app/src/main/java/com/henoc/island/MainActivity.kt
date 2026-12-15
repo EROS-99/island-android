@@ -1,17 +1,19 @@
 package com.henoc.island
 
 import android.Manifest
-import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,75 +22,99 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
-import android.widget.Switch
 import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.slider.LabelFormatter
+import com.google.android.material.slider.Slider
+import com.google.android.material.R as M
 
-/** Réglages d'Island : 3 onglets (Événements, Apparence, Réglages) façon Material. */
-class MainActivity : Activity() {
+/** Réglages d'Island — composants Material 3, couleurs Material You, police Google Sans Flex. */
+class MainActivity : AppCompatActivity() {
 
     companion object { const val EXTRA_UPDATE = "update" }
-
-    // ---- palette
-    private val bg = 0xFF111317.toInt()
-    private val card = 0xFF1F2227.toInt()
-    private val card2 = 0xFF2A2E35.toInt()
-    private val grey = 0xFF9AA0A8.toInt()
-    private val accent = 0xFFFF9F0A.toInt()
-    private val textC = 0xFFECEEF1.toInt()
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var scroll: ScrollView
     private lateinit var page: LinearLayout
-    private lateinit var nav: LinearLayout
+    private lateinit var toolbar: LinearLayout
     private var tab = 0
     private val refreshers = mutableListOf<() -> Unit>()
-
     private var updStatus: TextView? = null
-    private var updButton: Button? = null
+    private var updButton: MaterialButton? = null
+    private var preview: PreviewView? = null
+
+    private lateinit var fRegular: Typeface
+    private lateinit var fMedium: Typeface
+
+    // ---- couleurs du thème (Material You)
+    private fun attr(a: Int) = MaterialColors.getColor(this, a, Color.MAGENTA)
+    private val cSurface get() = attr(M.attr.colorSurface)
+    private val cContainer get() = attr(M.attr.colorSurfaceContainer)
+    private val cContainerHigh get() = attr(M.attr.colorSurfaceContainerHigh)
+    private val cContainerHighest get() = attr(M.attr.colorSurfaceContainerHighest)
+    private val cOnSurface get() = attr(M.attr.colorOnSurface)
+    private val cOnVariant get() = attr(M.attr.colorOnSurfaceVariant)
+    private val cPrimary get() = attr(androidx.appcompat.R.attr.colorPrimary)
+    private val cOnPrimary get() = attr(M.attr.colorOnPrimary)
+    private val cPrimaryContainer get() = attr(M.attr.colorPrimaryContainer)
+    private val cOnPrimaryContainer get() = attr(M.attr.colorOnPrimaryContainer)
+    private val cSecondaryContainer get() = attr(M.attr.colorSecondaryContainer)
+    private val cOnSecondaryContainer get() = attr(M.attr.colorOnSecondaryContainer)
+    private val cErrorContainer get() = attr(M.attr.colorErrorContainer)
+    private val cOnErrorContainer get() = attr(M.attr.colorOnErrorContainer)
+    private val cOutlineVariant get() = attr(M.attr.colorOutlineVariant)
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun dpf(v: Float) = v * resources.displayMetrics.density
     private fun sp() = Prefs.sp(this)
 
+    private val prefWatcher = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> preview?.invalidate() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = bg
-        window.navigationBarColor = bg
+        fRegular = resources.getFont(R.font.gsf_regular)
+        fMedium = resources.getFont(R.font.gsf_medium)
+        window.statusBarColor = cSurface
+        window.navigationBarColor = cSurface
 
-        val root = FrameLayout(this).apply { setBackgroundColor(bg) }
+        val root = FrameLayout(this).apply { setBackgroundColor(cSurface) }
         page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(44), dp(18), dp(120))
+            setPadding(dp(16), dp(36), dp(16), dp(128))
         }
         scroll = ScrollView(this).apply { addView(page); isVerticalScrollBarEnabled = false }
         root.addView(scroll)
 
-        nav = LinearLayout(this).apply {
+        toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = rounded(card2, 36)
-            elevation = dpf(8f)
+            background = shape(cContainerHigh, 40f)
+            elevation = dpf(6f)
         }
-        root.addView(nav, FrameLayout.LayoutParams(
+        root.addView(toolbar, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-        ).apply { bottomMargin = dp(22) })
+        ).apply { bottomMargin = dp(20) })
         setContentView(root)
 
         tab = savedInstanceState?.getInt("tab") ?: 0
-        buildNav()
+        buildToolbar()
         show(tab)
+        sp().registerOnSharedPreferenceChangeListener(prefWatcher)
 
-        // Notifications (alerte « Island désactivé ») + Bluetooth (nom et batterie des écouteurs)
         val wanted = buildList {
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
             if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
@@ -96,32 +122,30 @@ class MainActivity : Activity() {
         if (wanted.isNotEmpty()) requestPermissions(wanted.toTypedArray(), 1)
     }
 
+    override fun onDestroy() {
+        sp().unregisterOnSharedPreferenceChangeListener(prefWatcher)
+        super.onDestroy()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt("tab", tab)
     }
 
-    // ================================================================ navigation
+    // ================================================================ barre d'onglets flottante
 
-    private fun buildNav() {
-        nav.removeAllViews()
-        val items = listOf(Act.Icon.PAINT to "Événements", Act.Icon.SLIDERS to "Apparence", Act.Icon.GEAR to "Réglages")
-        items.forEachIndexed { i, (icon, label) ->
+    private fun buildToolbar() {
+        toolbar.removeAllViews()
+        listOf(R.drawable.ms_format_paint, R.drawable.ms_tune, R.drawable.ms_settings).forEachIndexed { i, icon ->
             val active = i == tab
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(10), dp(if (active) 18 else 16), dp(10))
-                background = if (active) rounded(accent, 28) else null
-                addView(IconBadge(this@MainActivity, icon, if (active) Color.BLACK else textC, Color.TRANSPARENT, 1f),
-                    LinearLayout.LayoutParams(dp(24), dp(24)))
-                if (active) addView(TextView(this@MainActivity).apply {
-                    text = label; setTextColor(Color.BLACK); textSize = 14f; typeface = Typeface.DEFAULT_BOLD
-                    setPadding(dp(8), 0, 0, 0)
-                })
-                setOnClickListener { if (tab != i) { tab = i; buildNav(); show(i) } }
+            val v = ImageView(this).apply {
+                setImageResource(icon)
+                imageTintList = ColorStateList.valueOf(if (active) cOnPrimaryContainer else cOnVariant)
+                scaleType = ImageView.ScaleType.CENTER
+                background = if (active) shape(cPrimaryContainer, 32f) else null
+                setOnClickListener { if (tab != i) { tab = i; buildToolbar(); show(i) } }
             }
-            nav.addView(item, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            toolbar.addView(v, LinearLayout.LayoutParams(dp(if (active) 72 else 56), dp(56)).apply {
                 if (i > 0) marginStart = dp(4)
             })
         }
@@ -130,8 +154,8 @@ class MainActivity : Activity() {
     private fun show(i: Int) {
         page.removeAllViews()
         refreshers.clear()
-        updStatus = null; updButton = null
-        nav.visibility = View.VISIBLE
+        updStatus = null; updButton = null; preview = null
+        toolbar.visibility = View.VISIBLE
         when (i) {
             0 -> buildEvents()
             1 -> buildLook()
@@ -141,38 +165,41 @@ class MainActivity : Activity() {
         refreshers.forEach { it() }
     }
 
-    // ================================================================ onglet Événements
+    // ================================================================ Événements
 
     private fun buildEvents() {
-        header("Événements", "Ce que la pilule affiche, et quand.")
+        topBar("Island")
+        permissionBanner()
 
-        section("Mini-événements", "Petites pastilles qui s'affichent quelques secondes.")
-        toggleRow(Act.Icon.BOLT, Act.GREEN, "Charge branchée", "Quand tu branches le chargeur", Prefs.EV_CHARGE_ON)
-        toggleRow(Act.Icon.BOLT, Act.GREY, "Charge débranchée", "Quand tu débranches le chargeur", Prefs.EV_CHARGE_OFF)
-        toggleRow(Act.Icon.EARBUDS, Act.BLUE, "Appareil audio connecté", "Écouteurs, casque, enceinte, avec leur batterie", Prefs.EV_BT_ON)
-        toggleRow(Act.Icon.EARBUDS, Act.GREY, "Appareil audio déconnecté", "Quand il se déconnecte", Prefs.EV_BT_OFF)
-        toggleRow(Act.Icon.WIFI, Act.BLUE, "Wi‑Fi", "Connexion et déconnexion", Prefs.EV_WIFI)
-        toggleRow(Act.Icon.BELL, accent, "Sonnerie, vibreur, silencieux", "Quand le mode sonore change", Prefs.EV_RINGER)
-        toggleRow(Act.Icon.MOON, Act.PURPLE, "Ne pas déranger", "Activation et désactivation", Prefs.EV_DND)
-        toggleRow(Act.Icon.FACE, 0xFF64D2FF.toInt(), "Déverrouillage", "Visage et cadenas à l'allumage de l'écran", Prefs.EV_UNLOCK)
-        toggleRow(Act.Icon.BATTERY, Act.RED, "Batterie faible", "À 20 %, 10 % et 5 %", Prefs.EV_BATT_LOW)
+        section("Mini-événements")
+        group(
+            toggle(R.drawable.ms_bolt, 0xFF5BD68A, "Charge branchée", "Quand tu branches le chargeur", Prefs.EV_CHARGE_ON),
+            toggle(R.drawable.ms_bolt, 0xFF8FA39A, "Charge débranchée", "Quand tu le débranches", Prefs.EV_CHARGE_OFF),
+            toggle(R.drawable.ms_earbuds, 0xFF6FA8FF, "Audio connecté", "Écouteurs, casque, enceinte", Prefs.EV_BT_ON),
+            toggle(R.drawable.ms_headphones_off, 0xFF8E9AAF, "Audio déconnecté", "Quand l'appareil se déconnecte", Prefs.EV_BT_OFF),
+            toggle(R.drawable.ms_wifi, 0xFF5EC8D8, "Wi-Fi", "Connexion et déconnexion", Prefs.EV_WIFI),
+            toggle(R.drawable.ms_vibration, 0xFFFFB86B, "Mode sonore", "Sonnerie, vibreur, silencieux", Prefs.EV_RINGER),
+            toggle(R.drawable.ms_dark_mode, 0xFFB69CFF, "Ne pas déranger", "Activation et désactivation", Prefs.EV_DND),
+            toggle(R.drawable.ms_lock_open, 0xFF4FB3A9, "Déverrouillage", "Après avoir déverrouillé l'appareil", Prefs.EV_UNLOCK),
+            toggle(R.drawable.ms_battery_alert, 0xFFFF8A80, "Batterie faible", "À 20 %, 10 % et 5 %", Prefs.EV_BATT_LOW),
+        )
 
-        section("Cartes dynamiques", "Restent affichées tant que l'activité dure.")
-        toggleRow(Act.Icon.MUSIC, 0xFFFF6482.toInt(), "Lecteur média", "Pochette et égaliseur pendant la musique", Prefs.CARD_MEDIA) { IslandBus.preview(0) }
-        toggleRow(Act.Icon.TIMER, accent, "Minuteur focus", "Temps restant pendant le minuteur", Prefs.CARD_TIMER) { IslandBus.preview(0) }
-        toggleRow(Act.Icon.BOLT, Act.GREEN, "Charge en cours", "Éclair animé tant que le téléphone charge", Prefs.CARD_CHARGE) { IslandBus.preview(0) }
+        section("Cartes dynamiques")
+        group(
+            toggle(R.drawable.ms_play_arrow, 0xFFFF8FB1, "Lecteur média", "Quand une musique est en cours", Prefs.CARD_MEDIA) { IslandBus.preview(0) },
+            toggle(R.drawable.ms_timer, 0xFFFFB86B, "Minuteur", "Quand le minuteur focus tourne", Prefs.CARD_TIMER) { IslandBus.preview(0) },
+            toggle(R.drawable.ms_bolt, 0xFF5BD68A, "Charge", "Tant que l'appareil charge", Prefs.CARD_CHARGE) { IslandBus.preview(0) },
+        )
 
-        section("Notifications", "Les notifications des applis, dans la pilule.")
-        toggleRow(Act.Icon.BELL_RING, Act.GREEN, "Notifications dans Island", "Affiche les nouveaux messages dans la pilule", Prefs.NOTIFS) {
-            HeadsUp.apply(this)
-        }
-        toggleRow(Act.Icon.BELL_OFF, Act.GREY, "Masquer les bannières du système", "Seule Island s'affiche, les notifs restent dans le volet", Prefs.HIDE_HEADSUP) {
-            HeadsUp.apply(this)
-        }
+        section("Notifications")
         val hidden = Prefs.blocked(this).size
-        navRow(Act.Icon.APPS, Act.BLUE, "Choisir les applis",
-            if (hidden == 0) "Toutes les applis sont affichées" else "$hidden appli${if (hidden > 1) "s" else ""} masquée${if (hidden > 1) "s" else ""}") { buildApps() }
-        navRow(Act.Icon.BELL, card2, "Tester une notification", "Affiche un exemple dans la pilule") { IslandBus.preview(3) }
+        group(
+            toggle(R.drawable.ms_notifications, 0xFF7FD49B, "Notifications d'applis", "Les nouveaux messages dans la pilule", Prefs.NOTIFS) { HeadsUp.apply(this) },
+            toggle(R.drawable.ms_notifications_off, 0xFF9AA4B2, "Masquer les bannières", "Seule la pilule s'affiche", Prefs.HIDE_HEADSUP) { HeadsUp.apply(this) },
+            link(R.drawable.ms_apps, 0xFF6FA8FF, "Choisir les applis",
+                if (hidden == 0) "Toutes les applis" else "$hidden masquée${if (hidden > 1) "s" else ""}") { buildApps() },
+            link(R.drawable.ms_visibility, 0xFFB69CFF, "Aperçu", "Afficher une notification de test") { IslandBus.preview(3) },
+        )
     }
 
     // ================================================================ liste des applis
@@ -180,93 +207,95 @@ class MainActivity : Activity() {
     private fun buildApps() {
         page.removeAllViews()
         refreshers.clear()
-        nav.visibility = View.GONE
-        page.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(IconBadge(this@MainActivity, Act.Icon.BACK, textC, Color.TRANSPARENT, 0.5f).apply {
-                background = rounded(card, 24)
-                setOnClickListener { show(0) }
-            }, LinearLayout.LayoutParams(dp(48), dp(48)))
-            addView(TextView(this@MainActivity).apply {
-                text = "Applis dans Island"; textSize = 24f; setTextColor(textC); typeface = Typeface.DEFAULT_BOLD
-                setPadding(dp(14), 0, 0, 0)
-            })
-        })
-        page.addView(caption("Désactive les applis dont tu ne veux pas voir les notifications dans la pilule.").apply {
-            setPadding(0, dp(14), 0, dp(10))
-        })
-        val loading = caption("Chargement des applis…")
+        toolbar.visibility = View.GONE
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(iconButton(R.drawable.ms_arrow_back) { show(0) }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        bar.addView(text("Applis", 26f, cOnSurface, fMedium).apply { setPadding(dp(14), 0, 0, 0) })
+        page.addView(bar)
+        page.addView(text("Choisis les applis dont les notifications s'affichent dans la pilule.", 15f, cOnVariant, fRegular)
+            .apply { setPadding(dp(4), dp(16), dp(4), dp(12)) })
+        val loading = text("Chargement…", 15f, cOnVariant, fRegular).apply { setPadding(dp(4), 0, 0, 0) }
         page.addView(loading)
 
         Thread {
             val pm = packageManager
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val apps = pm.queryIntentActivities(intent, 0)
+            val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
                 .map { it.activityInfo.applicationInfo }
                 .distinctBy { it.packageName }
                 .filter { it.packageName != packageName }
                 .map { Triple(it.packageName, pm.getApplicationLabel(it).toString(), it) }
                 .sortedBy { it.second.lowercase() }
             main.post {
-                if (nav.visibility == View.VISIBLE) return@post   // l'utilisateur est reparti
+                if (toolbar.visibility == View.VISIBLE) return@post
                 page.removeView(loading)
                 val blocked = Prefs.blocked(this)
-                for ((pkg, label, info) in apps) {
-                    val row = rowContainer()
-                    row.addView(ImageView(this).apply {
+                val rows = apps.map { (pkg, label, info) ->
+                    val r = row()
+                    r.addView(ImageView(this).apply {
                         try { setImageDrawable(pm.getApplicationIcon(info)) } catch (_: Exception) {}
                     }, LinearLayout.LayoutParams(dp(40), dp(40)))
-                    row.addView(TextView(this).apply {
-                        text = label; textSize = 16f; setTextColor(textC)
-                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                        setPadding(dp(14), 0, dp(8), 0)
+                    r.addView(text(label, 17f, cOnSurface, fMedium).apply {
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(16), 0, dp(8), 0)
                     }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                    val sw = styledSwitch(pkg !in blocked) { on -> Prefs.setBlocked(this, pkg, !on) }
-                    row.addView(sw)
-                    row.setOnClickListener { sw.isChecked = !sw.isChecked }
-                    page.addView(row, rowParams())
+                    val sw = materialSwitch(pkg !in blocked) { on -> Prefs.setBlocked(this, pkg, !on) }
+                    r.addView(sw)
+                    r.setOnClickListener { sw.isChecked = !sw.isChecked }
+                    r
                 }
+                group(*rows.toTypedArray())
             }
         }.start()
     }
 
-    // ================================================================ onglet Apparence
+    // ================================================================ Apparence
 
     private fun buildLook() {
-        header("Apparence", "Taille, position et animations de la pilule.")
+        topBar("Apparence")
 
-        section("Aperçu en direct", "Regarde la pilule en haut de l'écran.")
-        val box = groupCard()
-        box.addView(segmented(listOf("Repos", "Mini", "Ouvert", "Notif"), -1) { IslandBus.preview(it) })
-        page.addView(box, rowParams())
+        section("Aperçu")
+        val pv = PreviewView(this)
+        preview = pv
+        val box = card(28f).apply { setPadding(dp(12), dp(12), dp(12), dp(12)) }
+        box.addView(pv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)))
+        box.addView(toggleGroup(listOf("Repos", "Mini", "Ouvert"), 0) { i ->
+            pv.state = i; pv.invalidate(); IslandBus.preview(i)
+        }, full().apply { topMargin = dp(12) })
+        page.addView(box, full())
 
-        section("Caméra : taille et position", "Recouvre exactement le trou de la caméra.")
-        stepSlider("Largeur", Prefs.W, 20, 260, Prefs.width(this), "dp") { IslandBus.preview(0) }
-        stepSlider("Hauteur", Prefs.H, 18, 60, Prefs.height(this), "dp") { IslandBus.preview(0) }
-        stepSlider("Position horizontale", Prefs.X, -160, 160, Prefs.offsetX(this), "dp") { IslandBus.preview(0) }
-        stepSlider("Position verticale", Prefs.Y, 0, 120, Prefs.offsetY(this), "dp") { IslandBus.preview(0) }
+        section("Caméra")
+        page.addView(text("Place la pilule pile sur le trou de la caméra.", 15f, cOnVariant, fRegular)
+            .apply { setPadding(dp(16), 0, dp(16), dp(10)) })
+        group(
+            sliderRow("Position X", Prefs.X, -160, 160, Prefs.offsetX(this), 1, R.drawable.ms_chevron_left, R.drawable.ms_chevron_right),
+            sliderRow("Position Y", Prefs.Y, 0, 120, Prefs.offsetY(this), 1, R.drawable.ms_remove, R.drawable.ms_add),
+            sliderRow("Largeur", Prefs.W, 20, 260, Prefs.width(this), 1, R.drawable.ms_remove, R.drawable.ms_add),
+            sliderRow("Hauteur", Prefs.H, 18, 60, Prefs.height(this), 1, R.drawable.ms_remove, R.drawable.ms_add),
+        )
 
-        section("Pilule", null)
-        stepSlider("Opacité", Prefs.OPACITY, 30, 100, Prefs.opacity(this), "%", 5)
-        stepSlider("Taille des panneaux ouverts", Prefs.SCALE, 70, 130, Prefs.scale(this), "%", 5) { IslandBus.preview(2) }
+        section("Pilule")
+        group(
+            sliderRow("Opacité", Prefs.OPACITY, 30, 100, Prefs.opacity(this), 5, R.drawable.ms_remove, R.drawable.ms_add, "%"),
+            sliderRow("Taille ouverte", Prefs.SCALE, 70, 130, Prefs.scale(this), 5, R.drawable.ms_remove, R.drawable.ms_add, "%"),
+        )
 
-        section("Animations", "Comment la pilule s'ouvre et se ferme.")
-        val anim = groupCard()
-        anim.addView(label("Style"))
-        anim.addView(segmented(listOf("Souple", "Sec"), Prefs.animStyle(this)) {
+        section("Animations")
+        val anim = card(28f).apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        anim.addView(text("Style d'ouverture", 18f, cPrimary, fMedium))
+        anim.addView(toggleGroup(listOf("Souple", "Robot"), Prefs.animStyle(this)) {
             sp().edit().putInt(Prefs.ANIM_STYLE, it).apply(); testAnimation()
-        })
-        anim.addView(label("Rebond").apply { setPadding(0, dp(14), 0, dp(6)) })
-        anim.addView(segmented(listOf("Aucun", "Normal", "Fort", "Max"), Prefs.bounce(this)) {
+        }, full().apply { topMargin = dp(10) })
+        anim.addView(text("Rebond", 18f, cPrimary, fMedium).apply { setPadding(0, dp(18), 0, 0) })
+        anim.addView(toggleGroup(listOf("Aucun", "Normal", "Fort", "Max"), Prefs.bounce(this)) {
             sp().edit().putInt(Prefs.BOUNCE, it).apply(); testAnimation()
-        })
-        page.addView(anim, rowParams())
-        stepSlider("Durée", Prefs.ANIM_DUR, 50, 200, Prefs.animDur(this), "%", 10)
-        page.addView(pillButton("▶  Tester l'animation", accent, Color.BLACK) { testAnimation() }, rowParams().apply { topMargin = dp(10) })
+        }, full().apply { topMargin = dp(10) })
+        page.addView(anim, full())
+        page.addView(View(this), LinearLayout.LayoutParams(1, dp(3)))
+        group(sliderRow("Durée", Prefs.ANIM_DUR, 50, 200, Prefs.animDur(this), 10, R.drawable.ms_remove, R.drawable.ms_add, "%"))
+        page.addView(filledButton("Animer", R.drawable.ms_visibility) { testAnimation() },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(56)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(16) })
 
-        section("Retour haptique", null)
-        toggleRow(Act.Icon.VIBRATE, 0xFFFF6482.toInt(), "Vibrations au toucher", "Petite vibration quand tu touches la pilule", Prefs.HAPTICS)
+        section("Retour haptique")
+        group(toggle(R.drawable.ms_vibration, 0xFFFF8FB1, "Vibrations", "Au toucher de la pilule", Prefs.HAPTICS))
     }
 
     private fun testAnimation() {
@@ -275,62 +304,66 @@ class MainActivity : Activity() {
         main.postDelayed({ IslandBus.preview(0) }, 3600)
     }
 
-    // ================================================================ onglet Réglages
+    // ================================================================ Réglages
 
     private fun buildSettings() {
-        header("Réglages", "Autorisations, fiabilité et mises à jour.")
+        topBar("Réglages")
+        permissionBanner()
 
-        section("Autorisations", null)
-        statusRow(Act.Icon.FACE, Act.BLUE, "Service Island", { isA11yOn() }, "Actif", "Désactivé — touche pour l'activer") {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        statusRow(Act.Icon.BELL, Act.GREEN, "Accès aux notifications", { isNotifOn() }, "Accordé", "Manquant — touche pour l'accorder") {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        }
-        if (Build.VERSION.SDK_INT >= 31) statusRow(Act.Icon.BLUETOOTH, Act.BLUE, "Appareils à proximité",
-            { checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED },
-            "Accordé (nom et batterie des écouteurs)", "Touche pour l'accorder") {
-            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
-        }
-        navRow(Act.Icon.INFO, card2, "Infos de l'appli", "Option grisée ? Menu ⋮ → « Autoriser les paramètres restreints »") {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-        }
+        section("Autorisations")
+        group(
+            status(R.drawable.ms_touch_app, 0xFF6FA8FF, "Service Island", { isA11yOn() }) {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            },
+            status(R.drawable.ms_notifications, 0xFF7FD49B, "Accès aux notifications", { isNotifOn() }) {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            },
+            status(R.drawable.ms_bluetooth, 0xFF5EC8D8, "Appareils à proximité", {
+                Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+            }) { if (Build.VERSION.SDK_INT >= 31) requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2) },
+            link(R.drawable.ms_info, 0xFF9AA4B2, "Infos de l'appli", "Paramètres restreints, stockage…") {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            },
+        )
 
-        section("Rester actif", null)
-        statusRow(Act.Icon.BATTERY, Act.GREEN, "Optimisation batterie", {
-            getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
-        }, "Désactivée", "Active — Island peut être coupé. Touche pour corriger") {
-            val pm = getSystemService(PowerManager::class.java)
-            if (pm?.isIgnoringBatteryOptimizations(packageName) == true)
-                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            else startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-        }
-        statusRow(Act.Icon.CHECK, Act.GREEN, "Réactivation automatique", { A11yGuard.canAutoFix(this) },
-            "Activée", "Non activée — voir la commande ADB ci-dessous") {}
-        page.addView(caption("Commande à lancer une fois depuis le PC (téléphone en USB) :\nadb shell pm grant com.henoc.island android.permission.WRITE_SECURE_SETTINGS")
-            .apply { setTextIsSelectable(true); setPadding(dp(4), dp(8), dp(4), 0) })
+        section("Rester actif")
+        group(
+            status(R.drawable.ms_battery_full, 0xFF5BD68A, "Optimisation batterie", {
+                getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
+            }, okText = "Désactivée", badText = "À désactiver") {
+                val pm = getSystemService(PowerManager::class.java)
+                if (pm?.isIgnoringBatteryOptimizations(packageName) == true)
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                else startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            },
+            status(R.drawable.ms_replay, 0xFFFFB86B, "Relance automatique", { A11yGuard.canAutoFix(this) },
+                okText = "Active", badText = "Via ADB") {},
+        )
+        if (!A11yGuard.canAutoFix(this)) page.addView(
+            text("adb shell pm grant com.henoc.island android.permission.WRITE_SECURE_SETTINGS", 13f, cOnVariant, fRegular)
+                .apply { setTextIsSelectable(true); setPadding(dp(16), dp(10), dp(16), 0) })
 
-        section("Mises à jour", null)
-        val u = groupCard()
-        val st = TextView(this).apply { text = "Version ${Updater.currentVersion(this@MainActivity)}"; textSize = 15f; setTextColor(textC) }
-        u.addView(st)
-        val b = pillButton("Vérifier les mises à jour", accent, Color.BLACK) { onUpdateClick() }
-        u.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(12) })
-        page.addView(u, rowParams())
+        section("Mises à jour")
+        val u = card(28f).apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(badge(R.drawable.ms_update, 0xFF6FA8FF), LinearLayout.LayoutParams(dp(52), dp(52)))
+        val st = text("Version ${Updater.currentVersion(this)}", 18f, cOnSurface, fMedium).apply { setPadding(dp(16), 0, 0, 0) }
+        top.addView(st, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        u.addView(top)
+        val b = filledButton("Rechercher", null) { onUpdateClick() }
+        u.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply { topMargin = dp(14) })
+        page.addView(u, full())
         updStatus = st; updButton = b
         Updater.available?.let { showAvailable(it) }
 
-        section("Minuteur focus", "Aussi disponible dans l'onglet Minuteur de la pilule.")
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        section("Minuteur")
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         listOf(5, 25, 50).forEach { m ->
-            row.addView(pillButton("$m min", card2, textC) { FocusTimer.start(m); IslandBus.timerChanged() },
-                LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(8) })
+            chips.addView(tonalButton("$m min") { FocusTimer.start(m); IslandBus.timerChanged() },
+                LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(8) })
         }
-        page.addView(row, rowParams())
-        page.addView(pillButton("Arrêter le minuteur", card, textC) { FocusTimer.stop() }, rowParams())
-
-        page.addView(caption("Astuce : touche la pilule pour l'ouvrir. En haut, les onglets Musique, Minuteur, Contrôles et Infos. " +
-            "Touche ailleurs ou glisse vers le haut pour la refermer.").apply { setPadding(dp(4), dp(24), dp(4), 0) })
+        chips.addView(tonalButton("Stop") { FocusTimer.stop() }, LinearLayout.LayoutParams(0, dp(52), 1f))
+        page.addView(chips, full())
     }
 
     // ================================================================ mises à jour
@@ -344,7 +377,7 @@ class MainActivity : Activity() {
     private fun handleUpdateIntent() {
         if (intent?.getBooleanExtra(EXTRA_UPDATE, false) == true) {
             intent.removeExtra(EXTRA_UPDATE)
-            if (tab != 2) { tab = 2; buildNav(); show(2) }
+            if (tab != 2) { tab = 2; buildToolbar(); show(2) }
             onUpdateClick(auto = true)
         }
     }
@@ -353,34 +386,34 @@ class MainActivity : Activity() {
         if (Updater.busy) return
         val r = Updater.available
         if (r == null) {
-            updStatus?.text = "Recherche de mise à jour…"
+            updStatus?.text = "Recherche…"
             Updater.check(this) { found ->
                 if (found == null) {
-                    updStatus?.text = "Version ${Updater.currentVersion(this)} — à jour ✅"
-                    updButton?.text = "Vérifier les mises à jour"
+                    updStatus?.text = "Version ${Updater.currentVersion(this)} · à jour"
+                    updButton?.text = "Rechercher"
                 } else showAvailable(found)
                 if (found != null && auto) onUpdateClick()
             }
             return
         }
         if (!packageManager.canRequestPackageInstalls()) {
-            updStatus?.text = "Autorise Island à installer des applis, puis reviens et touche « Installer »."
+            updStatus?.text = "Autorise l'installation d'applis, puis reviens"
             startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }
         updButton?.isEnabled = false
         Updater.install(this, r,
-            progress = { p -> updStatus?.text = "Téléchargement v${r.version}… $p %" },
+            progress = { p -> updStatus?.text = "Téléchargement · $p %" },
             done = { err ->
                 updButton?.isEnabled = true
-                updStatus?.text = if (err == null) "Installation de la v${r.version}…" else "Échec : $err"
+                updStatus?.text = if (err == null) "Installation…" else "Échec : $err"
             },
         )
     }
 
     private fun showAvailable(r: Updater.Release) {
-        updStatus?.text = "Nouvelle version v${r.version} disponible" + (if (r.notes.isNotBlank()) "\n" + r.notes.take(300) else "")
-        updButton?.text = "Installer la v${r.version}"
+        updStatus?.text = "Version ${r.version} disponible"
+        updButton?.text = "Installer"
     }
 
     override fun onResume() {
@@ -408,190 +441,290 @@ class MainActivity : Activity() {
 
     // ================================================================ composants
 
-    private fun rounded(color: Int, radiusDp: Int) = GradientDrawable().apply {
-        cornerRadius = dpf(radiusDp.toFloat()); setColor(color)
+    private fun shape(color: Int, radiusDp: Float) = GradientDrawable().apply {
+        cornerRadius = dpf(radiusDp); setColor(color)
     }
 
-    private fun header(title: String, subtitle: String) {
-        page.addView(TextView(this).apply {
-            text = title; textSize = 30f; setTextColor(textC); typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    private fun full() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+
+    private fun text(s: String, size: Float, color: Int, tf: Typeface) = TextView(this).apply {
+        text = s; setTextSize(TypedValue.COMPLEX_UNIT_SP, size); setTextColor(color); typeface = tf
+    }
+
+    private fun topBar(title: String) {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, 0, dp(4))
+        }
+        bar.addView(text(title, 30f, cOnSurface, fMedium), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // Bouton marche : allumé = service Island actif
+        val power = ImageView(this).apply {
+            setImageResource(R.drawable.ms_power)
+            scaleType = ImageView.ScaleType.CENTER
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }
+        refreshers += {
+            val on = isA11yOn()
+            power.background = shape(if (on) cPrimary else cContainerHigh, 28f)
+            power.imageTintList = ColorStateList.valueOf(if (on) cOnPrimary else cOnSurface)
+        }
+        bar.addView(power, LinearLayout.LayoutParams(dp(56), dp(56)))
+        page.addView(bar, full())
+    }
+
+    private fun section(title: String) {
+        page.addView(text(title, 16f, cPrimary, fMedium).apply { setPadding(dp(16), dp(28), 0, dp(10)) })
+    }
+
+    /** Bandeau rouge « autorisation requise », seulement s'il manque quelque chose. */
+    private fun permissionBanner() {
+        val b = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(18), dp(16), dp(18))
+            background = shape(cErrorContainer, 28f)
+        }
+        b.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ms_error)
+            imageTintList = ColorStateList.valueOf(cOnErrorContainer)
+            scaleType = ImageView.ScaleType.CENTER
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(8), 0) }
+        col.addView(text("Autorisation requise", 18f, cOnErrorContainer, fMedium))
+        val sub = text("", 15f, cOnErrorContainer, fRegular)
+        col.addView(sub)
+        b.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        b.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ms_chevron_right); imageTintList = ColorStateList.valueOf(cOnErrorContainer)
         })
-        page.addView(caption(subtitle).apply { setPadding(0, dp(2), 0, dp(4)) })
+        page.addView(b, full().apply { topMargin = dp(16) })
+        refreshers += {
+            val a = isA11yOn(); val n = isNotifOn()
+            b.visibility = if (a && n) View.GONE else View.VISIBLE
+            sub.text = if (!a) "Active le service pour afficher la pilule" else "Pour lire la musique et les notifications"
+            b.setOnClickListener {
+                startActivity(Intent(if (!a) Settings.ACTION_ACCESSIBILITY_SETTINGS else Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+        }
     }
 
-    private fun section(title: String, hint: String?) {
-        page.addView(TextView(this).apply {
-            text = title; textSize = 16f; setTextColor(accent); typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(4), dp(26), 0, if (hint == null) dp(8) else dp(2))
-        })
-        if (hint != null) page.addView(caption(hint).apply { setPadding(dp(4), 0, 0, dp(8)) })
+    private fun card(radius: Float) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = shape(cContainer, radius)
     }
 
-    private fun caption(s: String) = TextView(this).apply { text = s; textSize = 13f; setTextColor(grey) }
-    private fun label(s: String) = TextView(this).apply {
-        text = s; textSize = 14f; setTextColor(textC); typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, dp(6))
-    }
-
-    private fun rowParams() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-        topMargin = dp(6)
-    }
-
-    private fun rowContainer() = LinearLayout(this).apply {
+    private fun row() = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(14), dp(14), dp(14), dp(14))
-        background = rounded(card, 22)
-    }
-
-    private fun groupCard() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
         setPadding(dp(16), dp(16), dp(16), dp(16))
-        background = rounded(card, 22)
+        minimumHeight = dp(80)
     }
 
-    private fun texts(title: String, subtitle: String?): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(14), 0, dp(10), 0)
-        addView(TextView(this@MainActivity).apply { text = title; textSize = 16.5f; setTextColor(textC); typeface = Typeface.DEFAULT_BOLD })
-        if (subtitle != null) addView(TextView(this@MainActivity).apply { text = subtitle; textSize = 13.5f; setTextColor(grey) })
+    /** Liste groupée façon Material 3 Expressive : grands coins aux extrémités, petits entre les lignes. */
+    private fun group(vararg rows: View) {
+        val big = dpf(28f); val small = dpf(6f)
+        rows.forEachIndexed { i, r ->
+            val first = i == 0; val last = i == rows.size - 1
+            val t = if (first) big else small
+            val bo = if (last) big else small
+            r.background = GradientDrawable().apply {
+                setColor(cContainer)
+                cornerRadii = floatArrayOf(t, t, t, t, bo, bo, bo, bo)
+            }
+            page.addView(r, full().apply { if (!first) topMargin = dp(3) })
+        }
     }
 
-    private fun styledSwitch(checked: Boolean, onChange: (Boolean) -> Unit) = Switch(this).apply {
+    /** Pastille d'icône : teinte harmonisée avec Material You, icône foncée. */
+    private fun badge(icon: Int, tint: Long): ImageView {
+        val c = MaterialColors.harmonizeWithPrimary(this, tint.toInt())
+        return ImageView(this).apply {
+            setImageResource(icon)
+            scaleType = ImageView.ScaleType.CENTER
+            imageTintList = ColorStateList.valueOf(IconBadge.dark(c))
+            background = shape(c, 16f)
+        }
+    }
+
+    private fun texts(title: String, subtitle: String?): LinearLayout {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(12), 0) }
+        col.addView(text(title, 18f, cOnSurface, fMedium))
+        if (subtitle != null) col.addView(text(subtitle, 15f, cOnVariant, fRegular))
+        return col
+    }
+
+    private fun materialSwitch(checked: Boolean, onChange: (Boolean) -> Unit) = MaterialSwitch(this).apply {
         isChecked = checked
-        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        thumbTintList = ColorStateList(states, intArrayOf(Color.BLACK, 0xFF8E939B.toInt()))
-        trackTintList = ColorStateList(states, intArrayOf(accent, 0xFF3A3F47.toInt()))
+        thumbIconDrawable = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_checked), getDrawable(R.drawable.ms_check))
+            addState(intArrayOf(), getDrawable(R.drawable.ms_close))
+        }
         setOnCheckedChangeListener { _, on -> onChange(on) }
     }
 
-    /** Pastille façon Material : fond pastel + icône foncée de la même teinte. */
-    private fun badge(icon: Act.Icon, tint: Int) = IconBadge(this, icon, IconBadge.dark(tint), IconBadge.pastel(tint), 0.5f)
-
-    private fun toggleRow(icon: Act.Icon, tint: Int, title: String, subtitle: String, key: String, def: Boolean = true, after: () -> Unit = {}) {
-        val row = rowContainer()
-        row.addView(badge(icon, tint), LinearLayout.LayoutParams(dp(48), dp(48)))
-        row.addView(texts(title, subtitle), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(View(this).apply { setBackgroundColor(0xFF3A3F47.toInt()) }, LinearLayout.LayoutParams(dp(1), dp(32)).apply { marginEnd = dp(12) })
-        val sw = styledSwitch(Prefs.on(this, key, def)) { on -> sp().edit().putBoolean(key, on).apply(); after() }
-        row.addView(sw)
-        row.setOnClickListener { sw.isChecked = !sw.isChecked }
-        page.addView(row, rowParams())
+    private fun toggle(icon: Int, tint: Long, title: String, subtitle: String, key: String, def: Boolean = true, after: () -> Unit = {}): View {
+        val r = row()
+        r.addView(badge(icon, tint), LinearLayout.LayoutParams(dp(52), dp(52)))
+        r.addView(texts(title, subtitle), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        r.addView(View(this).apply { setBackgroundColor(cOutlineVariant) }, LinearLayout.LayoutParams(dp(1), dp(40)).apply { marginEnd = dp(16) })
+        val sw = materialSwitch(Prefs.on(this, key, def)) { on -> sp().edit().putBoolean(key, on).apply(); after() }
+        r.addView(sw)
+        r.setOnClickListener { sw.isChecked = !sw.isChecked }
+        return r
     }
 
-    private fun navRow(icon: Act.Icon, tint: Int, title: String, subtitle: String?, onClick: () -> Unit) {
-        val row = rowContainer()
-        row.addView(if (tint == card2) IconBadge(this, icon, textC, card2, 0.5f) else badge(icon, tint), LinearLayout.LayoutParams(dp(48), dp(48)))
-        row.addView(texts(title, subtitle), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(IconBadge(this, Act.Icon.CHEVRON, grey, Color.TRANSPARENT, 1f), LinearLayout.LayoutParams(dp(24), dp(24)))
-        row.setOnClickListener { onClick() }
-        page.addView(row, rowParams())
+    private fun link(icon: Int, tint: Long, title: String, subtitle: String?, onClick: () -> Unit): View {
+        val r = row()
+        r.addView(badge(icon, tint), LinearLayout.LayoutParams(dp(52), dp(52)))
+        r.addView(texts(title, subtitle), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        r.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ms_chevron_right)
+            imageTintList = ColorStateList.valueOf(cOnVariant)
+            scaleType = ImageView.ScaleType.CENTER
+            background = shape(cContainerHighest, 20f)
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        r.setOnClickListener { onClick() }
+        return r
     }
 
-    private fun statusRow(icon: Act.Icon, tint: Int, title: String, ok: () -> Boolean, okText: String, badText: String, onClick: () -> Unit) {
-        val row = rowContainer()
-        val b = badge(icon, tint)
-        row.addView(b, LinearLayout.LayoutParams(dp(48), dp(48)))
-        val t = texts(title, "")
-        row.addView(t, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val mark = TextView(this).apply { textSize = 20f }
-        row.addView(mark)
-        row.setOnClickListener { onClick() }
-        page.addView(row, rowParams())
+    private fun status(icon: Int, tint: Long, title: String, ok: () -> Boolean,
+                       okText: String = "Activé", badText: String = "À activer", onClick: () -> Unit): View {
+        val r = row()
+        r.addView(badge(icon, tint), LinearLayout.LayoutParams(dp(52), dp(52)))
+        r.addView(texts(title, null), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val pill = text("", 14f, cOnSurface, fMedium).apply { setPadding(dp(14), dp(8), dp(14), dp(8)) }
+        r.addView(pill)
+        r.setOnClickListener { onClick() }
         refreshers += {
             val good = ok()
-            (t.getChildAt(1) as TextView).apply {
-                text = if (good) okText else badText
-                setTextColor(if (good) grey else 0xFFFF8A80.toInt())
-            }
-            mark.text = if (good) "✅" else "❌"
+            pill.text = if (good) okText else badText
+            pill.setTextColor(if (good) cOnSecondaryContainer else cOnErrorContainer)
+            pill.background = shape(if (good) cSecondaryContainer else cErrorContainer, 18f)
         }
+        return r
     }
 
-    private fun pillButton(label: String, bgColor: Int, fg: Int, onClick: () -> Unit) = Button(this).apply {
-        text = label; isAllCaps = false; textSize = 15f; setTextColor(fg); typeface = Typeface.DEFAULT_BOLD
-        background = rounded(bgColor, 24)
-        stateListAnimator = null
-        minHeight = dp(48)
+    private fun iconButton(icon: Int, onClick: () -> Unit) = ImageView(this).apply {
+        setImageResource(icon)
+        imageTintList = ColorStateList.valueOf(cOnSurface)
+        scaleType = ImageView.ScaleType.CENTER
+        background = shape(cContainerHighest, 28f)
         setOnClickListener { onClick() }
     }
 
-    /** Sélecteur à segments (comme Repos / Mini / Ouvert). selected = -1 : aucun surligné en permanence. */
-    private fun segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit): LinearLayout {
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            background = rounded(card2, 22)
-        }
-        var current = selected
-        val views = mutableListOf<TextView>()
-        fun paint() = views.forEachIndexed { i, v ->
-            val on = i == current
-            v.background = if (on) rounded(accent, 18) else null
-            v.setTextColor(if (on) Color.BLACK else textC)
-        }
-        options.forEachIndexed { i, o ->
-            val v = TextView(this).apply {
-                text = o; textSize = 14.5f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
-                setPadding(dp(6), dp(10), dp(6), dp(10))
-                setOnClickListener {
-                    current = i; paint(); onSelect(i)
-                    if (selected == -1) main.postDelayed({ current = -1; paint() }, 900)
-                }
-            }
-            views += v
-            bar.addView(v, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        paint()
-        return bar
+    private fun filledButton(label: String, icon: Int?, onClick: () -> Unit) = MaterialButton(this).apply {
+        text = label; isAllCaps = false; typeface = fMedium
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+        cornerRadius = dp(28)
+        insetTop = 0; insetBottom = 0
+        setPadding(dp(28), 0, dp(28), 0)
+        if (icon != null) { setIconResource(icon); iconPadding = dp(10); iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START }
+        setOnClickListener { onClick() }
     }
 
-    /** Curseur avec boutons − et + pour un réglage précis. */
-    private fun stepSlider(title: String, key: String, min: Int, max: Int, value: Int, unit: String, step: Int = 1, after: () -> Unit = {}) {
-        val box = groupCard()
-        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
-        head.addView(TextView(this).apply { text = title; textSize = 16f; setTextColor(textC); typeface = Typeface.DEFAULT_BOLD })
-        val valueTv = TextView(this).apply { textSize = 15f; setTextColor(grey); setPadding(dp(10), 0, 0, 0) }
+    private fun tonalButton(label: String, onClick: () -> Unit) = MaterialButton(this).apply {
+        text = label; isAllCaps = false; typeface = fMedium
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        cornerRadius = dp(26)
+        insetTop = 0; insetBottom = 0
+        backgroundTintList = ColorStateList.valueOf(cSecondaryContainer)
+        setTextColor(cOnSecondaryContainer)
+        setOnClickListener { onClick() }
+    }
+
+    /** Boutons segmentés Material (un seul choix). */
+    private fun toggleGroup(options: List<String>, selected: Int, onSelect: (Int) -> Unit): MaterialButtonToggleGroup {
+        val g = MaterialButtonToggleGroup(this).apply { isSingleSelection = true; isSelectionRequired = true }
+        val ids = options.map { View.generateViewId() }
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        val checkedBg = ColorStateList(states, intArrayOf(cSecondaryContainer, Color.TRANSPARENT))
+        val checkedFg = ColorStateList(states, intArrayOf(cOnSecondaryContainer, cOnSurface))
+        options.forEachIndexed { i, o ->
+            val b = MaterialButton(this, null, M.attr.materialButtonOutlinedStyle).apply {
+                id = ids[i]; text = o; isAllCaps = false; typeface = fMedium
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                backgroundTintList = checkedBg
+                setTextColor(checkedFg)
+                strokeColor = ColorStateList.valueOf(cOutlineVariant)
+                insetTop = 0; insetBottom = 0
+                minHeight = dp(48)
+            }
+            g.addView(b, LinearLayout.LayoutParams(0, dp(48), 1f))
+        }
+        if (selected in ids.indices) g.check(ids[selected])
+        g.addOnButtonCheckedListener { _, id, isChecked -> if (isChecked) onSelect(ids.indexOf(id)) }
+        return g
+    }
+
+    /** Titre + valeur, puis un curseur Material entre deux boutons ronds. */
+    private fun sliderRow(title: String, key: String, min: Int, max: Int, value: Int, step: Int,
+                          minusIcon: Int, plusIcon: Int, unit: String = ""): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(16), dp(16), dp(12)) }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM; setPadding(dp(4), 0, 0, 0) }
+        head.addView(text(title, 18f, cPrimary, fMedium))
+        val valueTv = text("", 16f, cOnVariant, fMedium).apply { setPadding(dp(10), 0, 0, 0) }
         head.addView(valueTv)
         box.addView(head)
 
+        val v0 = (min + ((value.coerceIn(min, max) - min) / step) * step).toFloat()
+        val slider = Slider(this).apply {
+            valueFrom = min.toFloat(); valueTo = max.toFloat(); stepSize = step.toFloat(); this.value = v0
+            labelBehavior = LabelFormatter.LABEL_GONE
+            isTickVisible = (max - min) / step <= 30
+        }
+        fun show(v: Int) { valueTv.text = if (unit.isEmpty()) "$v" else "$v$unit" }
+        show(v0.toInt())
+        slider.addOnChangeListener { _, v, fromUser ->
+            show(v.toInt())
+            if (fromUser) { sp().edit().putInt(key, v.toInt()).apply(); if (key != Prefs.SCALE) IslandBus.preview(0) }
+        }
+        fun nudge(d: Int) {
+            val nv = (slider.value + d * step).coerceIn(min.toFloat(), max.toFloat())
+            slider.value = nv
+            sp().edit().putInt(key, nv.toInt()).apply()
+            if (key == Prefs.SCALE) IslandBus.preview(2) else IslandBus.preview(0)
+        }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, 0) }
-        val bar = SeekBar(this).apply {
-            this.min = min; this.max = max; progress = value
-            progressTintList = ColorStateList.valueOf(accent)
-            thumbTintList = ColorStateList.valueOf(accent)
-            progressBackgroundTintList = ColorStateList.valueOf(0xFF4A505A.toInt())
-        }
-        fun set(v: Int, save: Boolean) {
-            val x = v.coerceIn(min, max)
-            valueTv.text = "$x $unit"
-            if (save) { sp().edit().putInt(key, x).apply(); after() }
-        }
-        val minus = TextView(this).apply {
-            text = "−"; textSize = 22f; setTextColor(textC); gravity = Gravity.CENTER; background = rounded(card2, 22)
-            setOnClickListener { bar.progress = (bar.progress - step).coerceAtLeast(min); set(bar.progress, true) }
-        }
-        val plus = TextView(this).apply {
-            text = "+"; textSize = 22f; setTextColor(textC); gravity = Gravity.CENTER; background = rounded(card2, 22)
-            setOnClickListener { bar.progress = (bar.progress + step).coerceAtMost(max); set(bar.progress, true) }
-        }
-        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
-                val snapped = if (step > 1) min + ((p - min + step / 2) / step) * step else p
-                set(snapped, fromUser)
-            }
-            override fun onStartTrackingTouch(sb: SeekBar) {}
-            override fun onStopTrackingTouch(sb: SeekBar) {}
-        })
-        row.addView(minus, LinearLayout.LayoutParams(dp(44), dp(44)))
-        row.addView(bar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(plus, LinearLayout.LayoutParams(dp(44), dp(44)))
+        row.addView(iconButton(minusIcon) { nudge(-1) }, LinearLayout.LayoutParams(dp(56), dp(56)))
+        row.addView(slider, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(iconButton(plusIcon) { nudge(1) }, LinearLayout.LayoutParams(dp(56), dp(56)))
         box.addView(row)
-        set(value, false)
-        page.addView(box, rowParams())
+        return box
+    }
+
+    // ================================================================ aperçu dessiné
+
+    /** Aperçu : le haut d'un écran avec la caméra et la pilule, à l'échelle, selon les réglages. */
+    inner class PreviewView(ctx: Context) : View(ctx) {
+        var state = 0
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            p.color = cContainerHighest
+            c.drawRoundRect(0f, 0f, w, h, dpf(24f), dpf(24f), p)
+            val k = w / resources.displayMetrics.widthPixels.toFloat()
+            val d = resources.displayMetrics.density
+            val pw = Prefs.width(context) * d * k
+            val ph = Prefs.height(context) * d * k
+            val cx = w / 2f + Prefs.offsetX(context) * d * k
+            val top = Prefs.offsetY(context) * d * k
+            val sc = Prefs.scale(context) / 100f
+            val (rw, rh) = when (state) {
+                1 -> (pw + 118 * d * k) to ph
+                2 -> (352 * d * k * sc).coerceAtMost(w - dpf(16f)) to (168 * d * k * sc).coerceAtMost(h - top - dpf(6f))
+                else -> pw to ph
+            }
+            p.color = Color.argb(Prefs.opacity(context) * 255 / 100, 0, 0, 0)
+            val r = RectF(cx - rw / 2f, top, cx + rw / 2f, top + rh)
+            val rad = minOf(rh / 2f, 40 * d * k)
+            c.drawRoundRect(r, rad, rad, p)
+            p.color = 0xFF3A3A3D.toInt()
+            c.drawCircle(cx, top + ph / 2f, ph * 0.26f, p)
+        }
     }
 }
 
-/** Pastille arrondie avec une icône Material. */
+/** Petite vue d'icône (utilisée ailleurs) + utilitaires de couleur des pastilles. */
 class IconBadge(
     context: Context,
     private val icon: Act.Icon,
@@ -608,10 +741,8 @@ class IconBadge(
             (Color.green(a) * (1 - t) + Color.green(b) * t).toInt(),
             (Color.blue(a) * (1 - t) + Color.blue(b) * t).toInt(),
         )
-        /** Fond doux (teinte éclaircie, un peu désaturée). */
         fun pastel(tint: Int) = mix(mix(tint, 0xFF9AA0A8.toInt(), 0.25f), Color.WHITE, 0.30f)
-        /** Icône foncée de la même famille de couleur. */
-        fun dark(tint: Int) = mix(tint, 0xFF101114.toInt(), 0.78f)
+        fun dark(tint: Int) = mix(tint, 0xFF101114.toInt(), 0.80f)
     }
 
     override fun onDraw(c: Canvas) {
