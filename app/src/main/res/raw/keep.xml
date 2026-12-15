@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Les icônes de la galerie sont chargées par leur nom : on empêche leur suppression à la compression -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/ms_*" />

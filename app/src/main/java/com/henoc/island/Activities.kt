@@ -70,9 +70,9 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
                 val name = (try { dev?.name } catch (_: SecurityException) { null })
                     ?: d.productName?.toString()?.takeIf { it.isNotBlank() }
                     ?: if (wired) "Écouteurs" else "Bluetooth"
-                view()?.showActivity(
+                view()?.showActivity(EventStyle.apply(ctx, Prefs.EV_BT_OFF,
                     Act(iconFor(d, dev, name, wired), Act.GREY, right = Act.Right.TEXT,
-                        rightText = "Déconnecté", color = Act.GREY, anim = Act.Anim.OUT, tag = "off:$name"),
+                        rightText = "Déconnecté", color = Act.GREY, anim = Act.Anim.OUT, tag = "off:$name")),
                     2500,
                 )
             }
@@ -100,13 +100,13 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
         val icon = iconFor(info, dev, name, wired)
         val pct = btBattery(dev)
         val tag = "dev:$name"
-        view()?.showActivity(deviceAct(icon, name, pct, wired, tag), 4000)
+        view()?.showActivity(EventStyle.apply(ctx, Prefs.EV_BT_ON, deviceAct(icon, name, pct, wired, tag)), 4000)
         // La batterie des écouteurs arrive souvent 1-2 s après la connexion
         if (dev != null && pct < 0) {
             for (delay in longArrayOf(1500, 3000)) h.postDelayed({
                 val p = btBattery(dev)
                 val cur = view()?.currentAct
-                if (p >= 0 && cur?.tag == tag) view()?.updateActivity(deviceAct(icon, name, p, false, tag).copy(start = cur.start))
+                if (p >= 0 && cur?.tag == tag) view()?.updateActivity(EventStyle.apply(ctx, Prefs.EV_BT_ON, deviceAct(icon, name, p, false, tag)).copy(start = cur.start))
             }, delay)
         }
     }
@@ -144,11 +144,11 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
             when (i.action) {
                 Intent.ACTION_SCREEN_ON -> {
                     val locked = c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
-                    if (locked) view()?.showActivity(
-                        Act(Act.Icon.FACE, right = Act.Right.LOCK_CLOSED, wide = false, tag = "lock"), 5000)
+                    if (locked) view()?.showActivity(EventStyle.apply(c, Prefs.EV_UNLOCK,
+                        Act(Act.Icon.FACE, right = Act.Right.LOCK_CLOSED, wide = false, tag = "lock")), 5000)
                 }
-                Intent.ACTION_USER_PRESENT -> view()?.showActivity(
-                    Act(Act.Icon.FACE, Act.GREEN, right = Act.Right.LOCK_OPEN, wide = false, tag = "unlock"), 1500)
+                Intent.ACTION_USER_PRESENT -> view()?.showActivity(EventStyle.apply(c, Prefs.EV_UNLOCK,
+                    Act(Act.Icon.FACE, Act.GREEN, right = Act.Right.LOCK_OPEN, wide = false, tag = "unlock")), 1500)
 
                 NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
                     lastDnd = SystemClock.uptimeMillis()
@@ -158,9 +158,9 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
                     val f = c.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter
                     val on = f != null && f != NotificationManager.INTERRUPTION_FILTER_ALL &&
                         f != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
-                    view()?.showActivity(
+                    view()?.showActivity(EventStyle.apply(c, Prefs.EV_DND,
                         if (on) Act(Act.Icon.MOON, Act.PURPLE, right = Act.Right.TEXT, rightText = "Activé", color = Act.PURPLE)
-                        else Act(Act.Icon.MOON, Act.GREY, right = Act.Right.TEXT, rightText = "Désactivé", color = Act.GREY),
+                        else Act(Act.Icon.MOON, Act.GREY, right = Act.Right.TEXT, rightText = "Désactivé", color = Act.GREY, anim = Act.Anim.OUT)),
                         2200,
                     )
                 }
@@ -178,7 +178,7 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
                             Act(Act.Icon.BELL, right = Act.Right.TEXT, rightText = "Sonnerie")
                         else -> null
                     }
-                    a?.let { view()?.showActivity(it, 2000) }
+                    a?.let { view()?.showActivity(EventStyle.apply(c, Prefs.EV_RINGER, it), 2000) }
                 }
 
                 "android.media.VOLUME_CHANGED_ACTION" -> {
@@ -215,9 +215,9 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
         if (threshold < lowWarnedAt) {
             lowWarnedAt = threshold
             if (!Prefs.on(ctx, Prefs.EV_BATT_LOW)) return
-            view()?.showActivity(
-                Act(null, left = "Batterie faible", right = Act.Right.BATTERY, rightText = "$pct %",
-                    color = Act.RED, percent = pct),
+            view()?.showActivity(EventStyle.apply(ctx, Prefs.EV_BATT_LOW,
+                Act(null, Act.RED, left = "Batterie faible", right = Act.Right.BATTERY, rightText = "$pct %",
+                    color = Act.RED, percent = pct)),
                 4500,
             )
         }
@@ -230,14 +230,14 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
         override fun onAvailable(network: Network) {
             h.post {
                 if (SystemClock.uptimeMillis() < wifiReadyAt || !Prefs.on(ctx, Prefs.EV_WIFI)) return@post
-                view()?.showActivity(Act(Act.Icon.WIFI, Act.BLUE, right = Act.Right.CHECK, color = Act.GREEN, tag = "wifi"), 2200)
+                view()?.showActivity(EventStyle.apply(ctx, Prefs.EV_WIFI, Act(Act.Icon.WIFI, Act.BLUE, right = Act.Right.CHECK, color = Act.GREEN, tag = "wifi")), 2200)
             }
         }
         override fun onLost(network: Network) {
             h.post {
                 if (SystemClock.uptimeMillis() < wifiReadyAt || !Prefs.on(ctx, Prefs.EV_WIFI)) return@post
-                view()?.showActivity(Act(Act.Icon.WIFI, Act.GREY, right = Act.Right.TEXT, rightText = "Déconnecté",
-                    color = Act.GREY, anim = Act.Anim.OUT, tag = "wifi"), 2200)
+                view()?.showActivity(EventStyle.apply(ctx, Prefs.EV_WIFI, Act(Act.Icon.WIFI, Act.GREY, right = Act.Right.TEXT, rightText = "Déconnecté",
+                    color = Act.GREY, anim = Act.Anim.OUT, tag = "wifi")), 2200)
             }
         }
     }

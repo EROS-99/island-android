@@ -15,6 +15,7 @@ data class Act(
     val wide: Boolean = true,
     val tag: String? = null,
     val anim: Anim = Anim.IN,
+    val res: Int = 0,          // icône personnalisée (remplace « icon » si ≠ 0)
     val start: Long = SystemClock.uptimeMillis(),
 ) {
     enum class Anim { IN, OUT }

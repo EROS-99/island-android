@@ -102,6 +102,14 @@ class IslandView(
     }
 
     private var panelScale = 1f
+    private var idleStyle = 0
+    private var borderW = 0f
+    private var glow = false
+    private var touchFx = true
+    /** Marge autour de la pilule (pour que le halo ne soit pas coupé). */
+    var pad = 0
+        private set
+    private val borderP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x55FFFFFF }
     private var animDur = 440L
     private var animInterp: android.animation.TimeInterpolator = OvershootInterpolator(0.9f)
     private var haptics = true
@@ -114,7 +122,17 @@ class IslandView(
         animInterp = if (Prefs.animStyle(context) == 1) android.view.animation.DecelerateInterpolator(1.6f)
         else OvershootInterpolator(floatArrayOf(0f, 0.9f, 1.8f, 2.8f)[Prefs.bounce(context).coerceIn(0, 3)])
         haptics = Prefs.on(context, Prefs.HAPTICS)
+        bg.color = Prefs.bgColor(context)
         bg.alpha = (Prefs.opacity(context) * 255 / 100).coerceIn(40, 255)
+        idleStyle = Prefs.idleStyle(context)
+        borderW = when (Prefs.border(context)) { 1 -> dp(1f); 2 -> dp(2f); else -> 0f }
+        glow = Prefs.on(context, Prefs.GLOW, false)
+        pad = if (glow) dp(12f).roundToInt() else 0
+        if (glow) bg.setShadowLayer(dp(9f), 0f, 0f, Color.argb(120, 255, 255, 255)) else bg.clearShadowLayer()
+        touchFx = Prefs.on(context, Prefs.TOUCH_FX)
+        if (Prefs.on(context, Prefs.REDUCE_ANIM, false)) {
+            animDur = 150L; animInterp = android.view.animation.DecelerateInterpolator()
+        }
         if (initial) {
             val (w, hh) = sizeFor(Mode.IDLE); curW = w; curH = hh
         } else {
@@ -135,7 +153,7 @@ class IslandView(
         val maxW = resources.displayMetrics.widthPixels - dp(16f)
         val k = effScale()
         val (w, hh) = when (m) {
-            Mode.IDLE -> baseW to baseH
+            Mode.IDLE -> if (idleStyle == 1) baseH to baseH else baseW to baseH
             Mode.MUSIC, Mode.TIMER -> (baseW + dp(100f)) to baseH
             Mode.ACT -> (if (act?.wide == false) baseW + dp(56f) else baseW + dp(118f)) to baseH
             Mode.CHARGE -> (baseW + dp(64f)) to baseH
@@ -150,25 +168,75 @@ class IslandView(
         return min(w, maxW) to hh
     }
 
-    private fun base(): Mode {
+    // ------------------------------------------------------------------ cartes actives
+
+    enum class Card { CALL, TIMER, PROGRESS, MUSIC, CHARGE }
+
+    private fun cardMode(cd: Card) = when (cd) {
+        Card.CALL -> Mode.CALL
+        Card.TIMER -> Mode.TIMER
+        Card.PROGRESS -> Mode.PROGRESS
+        Card.MUSIC -> Mode.MUSIC
+        Card.CHARGE -> Mode.CHARGE
+    }
+
+    /** Cartes en cours, triées selon l'ordre de priorité choisi. */
+    fun activeCards(): List<Card> {
         val c = context
-        val timer = FocusTimer.active && Prefs.on(c, Prefs.CARD_TIMER)
-        val music = IslandBus.media?.playing == true && Prefs.on(c, Prefs.CARD_MEDIA)
-        if (IslandBus.call != null && Prefs.on(c, Prefs.CARD_CALL)) return Mode.CALL
-        val prog = IslandBus.progress != null && Prefs.on(c, Prefs.CARD_PROGRESS)
-        return when {
-            timer && preferMusic && music -> Mode.MUSIC
-            timer -> Mode.TIMER
-            prog && !music -> Mode.PROGRESS
-            music -> Mode.MUSIC
-            charging && batteryLevel >= 0 && Prefs.on(c, Prefs.CARD_CHARGE) -> Mode.CHARGE  // en charge : jamais vide
-            else -> Mode.IDLE
+        val list = mutableListOf<Card>()
+        if (IslandBus.call != null && Prefs.on(c, Prefs.CARD_CALL)) list += Card.CALL
+        if (FocusTimer.active && Prefs.on(c, Prefs.CARD_TIMER)) list += Card.TIMER
+        if (IslandBus.progress != null && Prefs.on(c, Prefs.CARD_PROGRESS)) list += Card.PROGRESS
+        if (IslandBus.media?.playing == true && Prefs.on(c, Prefs.CARD_MEDIA)) list += Card.MUSIC
+        if (charging && batteryLevel >= 0 && Prefs.on(c, Prefs.CARD_CHARGE)) list += Card.CHARGE
+        val order = Prefs.cardOrder(c)
+        return list.sortedBy { order.indexOf(it.name.lowercase()).let { i -> if (i < 0) 99 else i } }
+    }
+
+    private var forcedMain: Card? = null
+    private var altIndex = 0
+
+    private fun mainCard(): Card? {
+        val cards = activeCards()
+        if (cards.isEmpty()) return null
+        forcedMain?.let { if (it in cards) return it else forcedMain = null }
+        if (Prefs.multi(context) == 1 && cards.size > 1) return cards[altIndex % cards.size]
+        return cards[0]
+    }
+
+    /** Deuxième carte affichée dans la bulle (mode « Bulle »). */
+    fun bubbleCard(): Card? {
+        if (Prefs.multi(context) != 0 || temp != null || expanded != null) return null
+        val cards = activeCards()
+        if (cards.size < 2) return null
+        val m = mainCard()
+        return cards.firstOrNull { it != m }
+    }
+
+    /** Toucher la bulle : sa carte passe dans la pilule principale. */
+    fun swapBubble() {
+        bubbleCard()?.let { forcedMain = it; if (haptics) performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); refresh() }
+    }
+
+    var onBubble: ((Card?) -> Unit)? = null
+    private var lastBubble: Card? = null
+
+    private val alternate = object : Runnable {
+        override fun run() {
+            if (Prefs.multi(context) == 1 && activeCards().size > 1 && temp == null && expanded == null) {
+                altIndex++; forcedMain = null; refresh()
+            }
+            h.postDelayed(this, 5000)
         }
     }
+
+    private fun base(): Mode = mainCard()?.let { cardMode(it) } ?: Mode.IDLE
 
     fun refresh() {
         val target = temp ?: expanded ?: base()
         if (target != mode) animateTo(target) else invalidate()
+        val b = bubbleCard()
+        if (b != lastBubble) { lastBubble = b; onBubble?.invoke(b) }
     }
 
     private fun animateTo(m: Mode) {
@@ -204,6 +272,8 @@ class IslandView(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         IslandBus.listener = this
+        h.removeCallbacks(alternate)
+        h.postDelayed(alternate, 5000)
         refresh()
     }
 
@@ -234,6 +304,25 @@ class IslandView(
     }
 
     override fun onTimerChanged() = refresh()
+
+    /** Exemple d'un mini-événement (depuis le choix d'icône dans les réglages). */
+    override fun onPreviewEvent(key: String) {
+        val p = if (batteryLevel >= 0) batteryLevel else 80
+        val a = when (key) {
+            Prefs.EV_CHARGE_ON -> Act(Act.Icon.BOLT, Act.GREEN, right = Act.Right.BATTERY, rightText = "$p %", color = Act.GREEN, percent = p)
+            Prefs.EV_CHARGE_OFF -> Act(Act.Icon.BOLT, Act.GREY, right = Act.Right.BATTERY, rightText = "$p %", color = Act.GREY, percent = p, anim = Act.Anim.OUT)
+            Prefs.EV_BT_ON -> Act(Act.Icon.EARBUDS, right = Act.Right.RING, percent = 70, color = Act.GREEN)
+            Prefs.EV_BT_OFF -> Act(Act.Icon.EARBUDS, Act.GREY, right = Act.Right.TEXT, rightText = "Déconnecté", color = Act.GREY, anim = Act.Anim.OUT)
+            Prefs.EV_WIFI -> Act(Act.Icon.WIFI, Act.BLUE, right = Act.Right.CHECK, color = Act.GREEN)
+            Prefs.EV_RINGER -> Act(Act.Icon.VIBRATE, right = Act.Right.TEXT, rightText = "Vibreur")
+            Prefs.EV_DND -> Act(Act.Icon.MOON, Act.PURPLE, right = Act.Right.TEXT, rightText = "Activé", color = Act.PURPLE)
+            Prefs.EV_UNLOCK -> Act(Act.Icon.FACE, Act.GREEN, right = Act.Right.LOCK_OPEN, wide = false)
+            Prefs.EV_BATT_LOW -> Act(null, Act.RED, left = "Batterie faible", right = Act.Right.BATTERY, rightText = "20 %", color = Act.RED, percent = 20)
+            else -> return
+        }
+        temp = null
+        showActivity(EventStyle.apply(context, key, a), 2200)
+    }
 
     override fun onStateChanged() {
         // Fin d'appel / fin de téléchargement : on referme le panneau de progression
@@ -293,18 +382,18 @@ class IslandView(
 
     fun showUnplugged() {
         val p = batteryLevel
-        showActivity(
+        showActivity(EventStyle.apply(context, Prefs.EV_CHARGE_OFF,
             Act(Act.Icon.BOLT, Act.GREY, right = Act.Right.BATTERY,
-                rightText = if (p >= 0) "$p %" else null, color = Act.GREY, percent = p, anim = Act.Anim.OUT),
+                rightText = if (p >= 0) "$p %" else null, color = Act.GREY, percent = p, anim = Act.Anim.OUT)),
             2200,
         )
     }
 
     fun showCharging() {
         val p = batteryLevel
-        showActivity(
+        showActivity(EventStyle.apply(context, Prefs.EV_CHARGE_ON,
             Act(Act.Icon.BOLT, Act.GREEN, right = Act.Right.BATTERY,
-                rightText = if (p >= 0) "$p %" else null, color = Act.GREEN, percent = p),
+                rightText = if (p >= 0) "$p %" else null, color = Act.GREEN, percent = p)),
             3000,
         )
     }
@@ -335,6 +424,7 @@ class IslandView(
                 downX = e.x; downY = e.y; gestureDone = false; dragX = 0f
                 h.removeCallbacks(longPress)
                 if (expanded == null && !isPanel(mode)) h.postDelayed(longPress, 450)
+                if (touchFx) animate().scaleX(0.95f).scaleY(0.95f).setDuration(110).start()
                 // Empêche le système de nous voler le geste
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
@@ -357,6 +447,7 @@ class IslandView(
             }
             MotionEvent.ACTION_UP -> {
                 h.removeCallbacks(longPress)
+                if (touchFx) animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(OvershootInterpolator(2f)).start()
                 val moved = hypot(e.x - downX, e.y - downY)
                 if (!gestureDone && moved < dp(16f)) {
                     haptic()
@@ -367,6 +458,7 @@ class IslandView(
             }
             MotionEvent.ACTION_CANCEL -> {
                 h.removeCallbacks(longPress)
+                if (touchFx) animate().scaleX(1f).scaleY(1f).setDuration(150).start()
                 // Si le système a interrompu un glissement déjà bien entamé, on l'applique quand même
                 val dx = e.x - downX
                 if (!gestureDone && abs(dx) > dp(20f)) onSwipe(if (dx < 0) 1 else -1)
@@ -414,7 +506,6 @@ class IslandView(
         refresh()
     }
 
-    private var preferMusic = false
 
     /** Dernier onglet utilisé : la pilule s'y rouvre. */
     private var lastPage: Mode? = null
@@ -527,13 +618,27 @@ class IslandView(
     // ------------------------------------------------------------------ dessin
 
     override fun onDraw(c: Canvas) {
-        val w = width.toFloat()
-        val hh = height.toFloat()
+        c.save()
+        c.translate(pad.toFloat(), pad.toFloat())
+        val n0 = hits.size
+        drawPill(c, (width - 2 * pad).toFloat(), (height - 2 * pad).toFloat())
+        c.restore()
+        if (pad > 0) for (hit in hits) hit.first.offset(pad.toFloat(), pad.toFloat())
+    }
+
+    private fun drawPill(c: Canvas, w: Float, hh: Float) {
+        hits.clear()
         val panel = isPanel(mode)
+        // Au repos « masquée » : rien n'est dessiné, mais toucher la caméra ouvre toujours la pilule
+        if (mode == Mode.IDLE && idleStyle == 2 && contentAlpha >= 1f && anim?.isRunning != true) return
         // Les panneaux ouverts et les notifs suivent le réglage « Taille des panneaux »
         val k = if (panel || mode == Mode.NOTIF || mode == Mode.X_PROG) effScale() else 1f
         val r = min(hh / 2f, if (panel || mode == Mode.NOTIF || mode == Mode.X_PROG) dp(48f) * k else dp(40f))
         c.drawRoundRect(0f, 0f, w, hh, r, r, bg)
+        if (borderW > 0f) {
+            borderP.strokeWidth = borderW
+            c.drawRoundRect(borderW / 2, borderW / 2, w - borderW / 2, hh - borderW / 2, r, r, borderP)
+        }
         // Lecteur ouvert : fond dégradé tiré de la pochette
         if (mode == Mode.X_MUSIC && IslandBus.media?.art != null) {
             val a2 = (contentAlpha * 0.55f * (bg.alpha / 255f) * 255).toInt()
@@ -542,7 +647,6 @@ class IslandView(
             c.drawRoundRect(0f, 0f, w, hh, r, r, fill)
             fill.shader = null
         }
-        hits.clear()
 
         val a = (contentAlpha * 255).toInt().coerceAtLeast(1) // ≥1 : les zones tactiles restent actives
         val save = c.saveLayerAlpha(0f, 0f, w, hh, a)
@@ -907,6 +1011,30 @@ class IslandView(
         c.drawRoundRect(xp - dp(2f), y - dp(9f), xp + dp(2f), y + dp(9f), dp(2f), dp(2f), fill)
     }
 
+    // ------------------------------------------------------------------ bulle (deuxième carte)
+
+    /** Dessine la bulle ronde de la deuxième carte (appelée par la fenêtre bulle). */
+    fun drawBubble(c: Canvas, size: Float, card: Card) {
+        val r = size / 2f
+        c.drawCircle(r, r, r, bg)
+        if (borderW > 0f) { borderP.strokeWidth = borderW; c.drawCircle(r, r, r - borderW / 2, borderP) }
+        val icon = size * 0.6f
+        val o = (size - icon) / 2f
+        when (card) {
+            Card.MUSIC -> {
+                val art = IslandBus.media?.art
+                if (art != null) {
+                    c.save(); path.reset(); path.addCircle(r, r, icon / 2f, Path.Direction.CW); c.clipPath(path)
+                    c.drawBitmap(art, null, RectF(o, o, o + icon, o + icon), bmp); c.restore()
+                } else drawBars(c, o + icon, r, icon)
+            }
+            Card.TIMER -> drawRing(c, r, r, icon / 2f, 1f - FocusTimer.progress(), orange)
+            Card.PROGRESS -> drawRing(c, r, r, icon / 2f, IslandBus.progress?.fraction() ?: 0f, Act.BLUE)
+            Card.CHARGE -> drawBolt(c, o, o, icon, Act.GREEN)
+            Card.CALL -> { fill.color = Act.GREEN; c.drawCircle(r, r, icon / 2f, fill); drawIcon(c, Act.Icon.CALL, o + icon * 0.2f, o + icon * 0.2f, icon * 0.6f, Color.BLACK) }
+        }
+    }
+
     // ------------------------------------------------------------------ appels et progression
 
     private fun drawCall(c: Canvas, w: Float, hh: Float) {
@@ -981,7 +1109,7 @@ class IslandView(
         val base = hh / 2f + ts * 0.36f
         var x = left
         val t = ((SystemClock.uptimeMillis() - a.start) / 500f).coerceIn(0f, 1f)
-        if (a.icon != null) {
+        if (a.icon != null || a.res != 0) {
             c.save()
             if (a.anim == Act.Anim.IN) {
                 // Apparition : l'icône « rebondit » (petit dépassement puis taille normale)
@@ -994,7 +1122,8 @@ class IslandView(
                 c.translate(shake, 0f)
                 c.scale(sc, sc, left + icon / 2f, hh / 2f)
             }
-            drawIcon(c, a.icon, left, pad, icon, a.iconColor)
+            if (a.res != 0) painter.drawRes(c, a.res, left, pad, icon, a.iconColor)
+            else drawIcon(c, a.icon!!, left, pad, icon, a.iconColor)
             c.restore()
             if (a.anim == Act.Anim.OUT && t > 0.3f) {
                 // trait barré sur l'icône

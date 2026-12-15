@@ -65,6 +65,7 @@ object IslandBus {
         fun onTimerFinished()
         fun onPreview(kind: Int) {}
         fun onStateChanged() {}
+        fun onPreviewEvent(key: String) {}
     }
 
     @Volatile var call: CallInfo? = null
@@ -93,6 +94,7 @@ object IslandBus {
 
     /** Aperçu en direct depuis les réglages : 0 = repos, 1 = mini, 2 = ouvert, 3 = notification. */
     fun preview(kind: Int) { main.post { listener?.onPreview(kind) } }
+    fun previewEvent(key: String) { main.post { listener?.onPreviewEvent(key) } }
 }
 
 object Prefs {
@@ -139,6 +141,39 @@ object Prefs {
     const val HAPTICS = "haptics"
     const val BLOCKED = "blocked_apps"
 
+    // Fond / état au repos / plusieurs cartes
+    const val IDLE_STYLE = "idle_style"   // 0 pilule, 1 point, 2 masquée
+    const val BG_COLOR = "bg_color"       // index dans BG_COLORS
+    const val BORDER = "border"           // 0 aucun, 1 fin, 2 épais
+    const val GLOW = "glow"
+    const val TOUCH_FX = "touch_fx"
+    const val MULTI = "multi"             // 0 bulle, 1 alterner, 2 une seule
+    const val CARD_ORDER = "card_order"
+    const val REDUCE_ANIM = "reduce_anim"
+
+    val BG_NAMES = listOf("Noir", "Graphite", "Bleu nuit", "Violet", "Bordeaux", "Forêt", "Material You")
+    private val BG_COLORS = intArrayOf(
+        0xFF000000.toInt(), 0xFF1C1C1E.toInt(), 0xFF0B1A33.toInt(), 0xFF1E1033.toInt(),
+        0xFF2A0E14.toInt(), 0xFF0E2216.toInt(),
+    )
+
+    fun bgColor(c: Context): Int = bgColorAt(c, sp(c).getInt(BG_COLOR, 0))
+
+    fun bgColorAt(c: Context, i: Int): Int {
+        if (i == 6 && android.os.Build.VERSION.SDK_INT >= 31) return c.getColor(android.R.color.system_accent1_900)
+        return BG_COLORS.getOrElse(i) { BG_COLORS[0] }
+    }
+    fun idleStyle(c: Context) = sp(c).getInt(IDLE_STYLE, 0)
+    fun border(c: Context) = sp(c).getInt(BORDER, 0)
+    fun multi(c: Context) = sp(c).getInt(MULTI, 0)
+
+    val DEFAULT_ORDER = listOf("call", "timer", "progress", "music", "charge")
+    fun cardOrder(c: Context): List<String> {
+        val saved = sp(c).getString(CARD_ORDER, null)?.split(',')?.filter { it in DEFAULT_ORDER } ?: emptyList()
+        return saved + DEFAULT_ORDER.filter { it !in saved }
+    }
+    fun setCardOrder(c: Context, order: List<String>) = sp(c).edit().putString(CARD_ORDER, order.joinToString(",")).apply()
+
     fun on(c: Context, key: String, def: Boolean = true) = sp(c).getBoolean(key, def)
     fun animStyle(c: Context) = sp(c).getInt(ANIM_STYLE, 0)
     fun bounce(c: Context) = sp(c).getInt(BOUNCE, 1)
@@ -173,5 +208,36 @@ object HeadsUp {
         try {
             android.provider.Settings.Global.putInt(c.contentResolver, KEY, if (enabled) 1 else 0)
         } catch (_: Exception) {}
+    }
+}
+
+/** Icône et couleur personnalisées pour chaque mini-événement. */
+object EventStyle {
+    /** Icônes proposées (Material Symbols, res/drawable/ms_g_<nom>.xml). */
+    val GALLERY = listOf("bolt", "electric_bolt", "power", "battery_charging_full", "charger", "ev_station", "flash_on", "earbuds", "earbuds_battery", "headphones", "headset_mic", "speaker", "speaker_group", "bluetooth", "bluetooth_connected", "music_note", "graphic_eq", "surround_sound", "wifi", "wifi_2_bar", "network_wifi", "router", "public", "language", "dark_mode", "bedtime", "nightlight", "do_not_disturb_on", "notifications_paused", "self_improvement", "lock_open", "lock_open_right", "face", "fingerprint", "key", "shield", "verified_user", "familiar_face_and_zone", "battery_alert", "battery_1_bar", "warning", "energy_savings_leaf", "eco", "favorite", "star", "rocket_launch", "sunny", "local_fire_department", "water_drop", "pets", "mood", "celebration", "diamond", "sports_esports", "coffee", "headphones_battery", "notifications", "notifications_active", "mobile_vibrate", "volume_up", "campaign")
+
+    /** 0 = couleur automatique. */
+    val COLORS = intArrayOf(
+        0, 0xFF5BD68A.toInt(), 0xFF6FA8FF.toInt(), 0xFF64D2FF.toInt(), 0xFFB69CFF.toInt(),
+        0xFFFF8FB1.toInt(), 0xFFFFB86B.toInt(), 0xFFFFD60A.toInt(), 0xFFFF6B6B.toInt(), 0xFFFFFFFF.toInt(),
+    )
+
+    fun resOf(c: Context, name: String) = c.resources.getIdentifier("ms_g_$name", "drawable", c.packageName)
+    fun iconName(c: Context, key: String): String? = Prefs.sp(c).getString("icon_$key", null)
+    fun color(c: Context, key: String): Int = Prefs.sp(c).getInt("color_$key", 0)
+
+    fun set(c: Context, key: String, name: String?, color: Int) {
+        Prefs.sp(c).edit().apply {
+            if (name == null) remove("icon_$key") else putString("icon_$key", name)
+            putInt("color_$key", color)
+        }.apply()
+    }
+
+    /** Applique les choix de l'utilisateur à une activité. */
+    fun apply(c: Context, key: String, a: Act): Act {
+        val n = iconName(c, key)
+        val r = if (n != null) resOf(c, n) else 0
+        val col = color(c, key)
+        return a.copy(res = if (r != 0) r else a.res, iconColor = if (col != 0) col else a.iconColor)
     }
 }

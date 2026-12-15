@@ -172,16 +172,18 @@ class MainActivity : AppCompatActivity() {
         permissionBanner()
 
         section("Mini-événements")
+        page.addView(text("Touche une icône pour la personnaliser.", 15f, cOnVariant, fRegular)
+            .apply { setPadding(dp(16), 0, dp(16), dp(10)) })
         group(
-            toggle(R.drawable.ms_bolt, 0xFF5BD68A, "Charge branchée", "Quand tu branches le chargeur", Prefs.EV_CHARGE_ON),
-            toggle(R.drawable.ms_bolt, 0xFF8FA39A, "Charge débranchée", "Quand tu le débranches", Prefs.EV_CHARGE_OFF),
-            toggle(R.drawable.ms_earbuds, 0xFF6FA8FF, "Audio connecté", "Écouteurs, casque, enceinte", Prefs.EV_BT_ON),
-            toggle(R.drawable.ms_headphones_off, 0xFF8E9AAF, "Audio déconnecté", "Quand l'appareil se déconnecte", Prefs.EV_BT_OFF),
-            toggle(R.drawable.ms_wifi, 0xFF5EC8D8, "Wi-Fi", "Connexion et déconnexion", Prefs.EV_WIFI),
-            toggle(R.drawable.ms_vibration, 0xFFFFB86B, "Mode sonore", "Sonnerie, vibreur, silencieux", Prefs.EV_RINGER),
-            toggle(R.drawable.ms_dark_mode, 0xFFB69CFF, "Ne pas déranger", "Activation et désactivation", Prefs.EV_DND),
-            toggle(R.drawable.ms_lock_open, 0xFF4FB3A9, "Déverrouillage", "Après avoir déverrouillé l'appareil", Prefs.EV_UNLOCK),
-            toggle(R.drawable.ms_battery_alert, 0xFFFF8A80, "Batterie faible", "À 20 %, 10 % et 5 %", Prefs.EV_BATT_LOW),
+            toggle(R.drawable.ms_bolt, 0xFF5BD68A, "Charge branchée", "Quand tu branches le chargeur", Prefs.EV_CHARGE_ON, custom = true),
+            toggle(R.drawable.ms_bolt, 0xFF8FA39A, "Charge débranchée", "Quand tu le débranches", Prefs.EV_CHARGE_OFF, custom = true),
+            toggle(R.drawable.ms_earbuds, 0xFF6FA8FF, "Audio connecté", "Écouteurs, casque, enceinte", Prefs.EV_BT_ON, custom = true),
+            toggle(R.drawable.ms_headphones_off, 0xFF8E9AAF, "Audio déconnecté", "Quand l'appareil se déconnecte", Prefs.EV_BT_OFF, custom = true),
+            toggle(R.drawable.ms_wifi, 0xFF5EC8D8, "Wi-Fi", "Connexion et déconnexion", Prefs.EV_WIFI, custom = true),
+            toggle(R.drawable.ms_vibration, 0xFFFFB86B, "Mode sonore", "Sonnerie, vibreur, silencieux", Prefs.EV_RINGER, custom = true),
+            toggle(R.drawable.ms_dark_mode, 0xFFB69CFF, "Ne pas déranger", "Activation et désactivation", Prefs.EV_DND, custom = true),
+            toggle(R.drawable.ms_lock_open, 0xFF4FB3A9, "Déverrouillage", "Après avoir déverrouillé l'appareil", Prefs.EV_UNLOCK, custom = true),
+            toggle(R.drawable.ms_battery_alert, 0xFFFF8A80, "Batterie faible", "À 20 %, 10 % et 5 %", Prefs.EV_BATT_LOW, custom = true),
         )
 
         section("Cartes dynamiques")
@@ -192,6 +194,8 @@ class MainActivity : AppCompatActivity() {
             toggle(R.drawable.ms_call, 0xFF5BD68A, "Appel", "Durée de l'appel en cours", Prefs.CARD_CALL) { IslandBus.preview(0) },
             toggle(R.drawable.ms_download, 0xFF6FA8FF, "Progression", "Téléchargements, envois, installations", Prefs.CARD_PROGRESS) { IslandBus.preview(0) },
             toggle(R.drawable.ms_volume_up, 0xFFB69CFF, "Volume", "Quand tu changes le volume", Prefs.CARD_VOLUME),
+            link(R.drawable.ms_apps, 0xFFFFB86B, "Plusieurs cartes actives",
+                listOf("Bulle à côté", "Alterner", "Une seule")[Prefs.multi(this).coerceIn(0, 2)]) { buildMulti() },
         )
 
         section("Gestes")
@@ -211,6 +215,122 @@ class MainActivity : AppCompatActivity() {
                 if (hidden == 0) "Toutes les applis" else "$hidden masquée${if (hidden > 1) "s" else ""}") { buildApps() },
             link(R.drawable.ms_visibility, 0xFFB69CFF, "Aperçu", "Afficher une notification de test") { IslandBus.preview(3) },
         )
+    }
+
+    // ================================================================ icône d'un événement
+
+    private fun buildIconPicker(key: String, title: String, defIcon: Int, defTint: Long) {
+        subPage(title, "Choisis l'icône et sa couleur. La pilule te montre le résultat.")
+        var name = EventStyle.iconName(this, key)
+        var color = EventStyle.color(this, key)
+        val prev = EventPreview(this, defIcon, defTint.toInt())
+        fun refreshPreview() {
+            prev.res = name?.let { EventStyle.resOf(this, it) }?.takeIf { it != 0 } ?: defIcon
+            prev.color = if (color != 0) color else defTint.toInt()
+            prev.invalidate()
+        }
+        fun save() { EventStyle.set(this, key, name, color); refreshPreview(); IslandBus.previewEvent(key) }
+        refreshPreview()
+        val pc = card(28f).apply { setPadding(dp(12), dp(12), dp(12), dp(12)) }
+        pc.addView(prev, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)))
+        page.addView(pc, full())
+
+        section("Couleur")
+        val colorBox = card(28f).apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        colorBox.addView(colorChips(EventStyle.COLORS.map { if (it == 0) defTint.toInt() else it },
+            EventStyle.COLORS.indexOf(color).coerceAtLeast(0), null, autoFirst = true) { i ->
+            color = EventStyle.COLORS[i]; save()
+        })
+        page.addView(colorBox, full())
+
+        section("Icône")
+        val grid = android.widget.GridLayout(this).apply { columnCount = 5; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        val cells = mutableListOf<Pair<String?, ImageView>>()
+        fun paintCells() = cells.forEach { (n, v) ->
+            val on = n == name
+            v.background = shape(if (on) cPrimaryContainer else cContainerHigh, 18f)
+            v.imageTintList = ColorStateList.valueOf(if (on) cOnPrimaryContainer else cOnSurface)
+        }
+        (listOf<String?>(null) + EventStyle.GALLERY).forEach { n ->
+            val iv = ImageView(this).apply {
+                setImageResource(if (n == null) defIcon else EventStyle.resOf(this@MainActivity, n))
+                scaleType = ImageView.ScaleType.CENTER
+                setOnClickListener { name = n; paintCells(); save() }
+            }
+            cells += n to iv
+            grid.addView(iv, android.widget.GridLayout.LayoutParams(
+                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED),
+                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f),
+            ).apply { width = 0; height = dp(56); setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        }
+        paintCells()
+        val gc = card(28f)
+        gc.addView(grid, full())
+        page.addView(gc, full())
+        page.addView(tonalButton("Revenir à l'icône d'origine") { name = null; color = 0; paintCells(); save(); buildIconPicker(key, title, defIcon, defTint) },
+            full().apply { topMargin = dp(16); height = dp(52) })
+    }
+
+    /** Petit aperçu d'une mini-pilule avec l'icône choisie. */
+    inner class EventPreview(ctx: Context, var res: Int, var color: Int) : View(ctx) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val painter = IconPainter(ctx)
+        override fun onDraw(c: Canvas) {
+            p.color = cContainerHighest
+            c.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), dpf(22f), dpf(22f), p)
+            val ph = dpf(40f); val pw = dpf(220f)
+            val l = (width - pw) / 2f; val t = (height - ph) / 2f
+            p.color = Prefs.bgColor(context)
+            c.drawRoundRect(l, t, l + pw, t + ph, ph / 2, ph / 2, p)
+            val s = ph * 0.62f
+            painter.drawRes(c, res, l + (ph - s) / 2 + dpf(6f), t + (ph - s) / 2, s, color)
+            p.color = color
+            c.drawCircle(l + pw - ph / 2 - dpf(4f), t + ph / 2, s * 0.32f, p)
+        }
+    }
+
+    // ================================================================ plusieurs cartes actives
+
+    private val cardNames = mapOf("call" to "Appel", "timer" to "Minuteur", "progress" to "Progression",
+        "music" to "Lecteur média", "charge" to "Charge")
+    private val cardIcons = mapOf("call" to R.drawable.ms_call, "timer" to R.drawable.ms_timer,
+        "progress" to R.drawable.ms_download, "music" to R.drawable.ms_play_arrow, "charge" to R.drawable.ms_bolt)
+    private val cardTints = mapOf("call" to 0xFF5BD68AL, "timer" to 0xFFFFB86BL, "progress" to 0xFF6FA8FFL,
+        "music" to 0xFFFF8FB1L, "charge" to 0xFF5BD68AL)
+
+    private fun buildMulti() {
+        subPage("Plusieurs cartes", "Quand plusieurs choses sont en cours en même temps (musique + minuteur…).")
+        val box = card(28f).apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        val desc = text("", 15f, cOnVariant, fRegular).apply { setPadding(dp(4), dp(12), dp(4), 0) }
+        val descs = listOf(
+            "La première carte dans la pilule, la deuxième dans une petite bulle à droite. Touche la bulle pour les échanger.",
+            "Les cartes s'affichent à tour de rôle, toutes les 5 secondes.",
+            "Seule la carte la plus prioritaire s'affiche.",
+        )
+        box.addView(toggleGroup(listOf("Bulle", "Alterner", "Une seule"), Prefs.multi(this)) {
+            sp().edit().putInt(Prefs.MULTI, it).apply(); desc.text = descs[it]; IslandBus.preview(0)
+        }, full())
+        desc.text = descs[Prefs.multi(this).coerceIn(0, 2)]
+        box.addView(desc)
+        page.addView(box, full())
+
+        section("Ordre de priorité")
+        page.addView(text("La carte du haut passe en premier.", 15f, cOnVariant, fRegular).apply { setPadding(dp(16), 0, dp(16), dp(10)) })
+        val order = Prefs.cardOrder(this).toMutableList()
+        group(*order.mapIndexed { i, k ->
+            val r = row()
+            r.addView(badge(cardIcons[k]!!, cardTints[k]!!), LinearLayout.LayoutParams(dp(52), dp(52)))
+            r.addView(texts(cardNames[k]!!, "${i + 1}"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val up = iconButton(R.drawable.ms_expand) {
+                if (i > 0) { java.util.Collections.swap(order, i, i - 1); Prefs.setCardOrder(this, order); IslandBus.preview(0); buildMulti() }
+            }.apply { rotation = 180f; alpha = if (i > 0) 1f else 0.3f }
+            val down = iconButton(R.drawable.ms_expand) {
+                if (i < order.size - 1) { java.util.Collections.swap(order, i, i + 1); Prefs.setCardOrder(this, order); IslandBus.preview(0); buildMulti() }
+            }.apply { alpha = if (i < order.size - 1) 1f else 0.3f }
+            r.addView(up, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(6) })
+            r.addView(down, LinearLayout.LayoutParams(dp(44), dp(44)))
+            r
+        }.toTypedArray())
     }
 
     // ================================================================ choix d'une action de geste
@@ -336,6 +456,14 @@ class MainActivity : AppCompatActivity() {
         }, full().apply { topMargin = dp(12) })
         page.addView(box, full())
 
+        section("Au repos")
+        val idle = card(28f).apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        idle.addView(text("Quand rien n'est en cours", 15f, cOnVariant, fRegular))
+        idle.addView(toggleGroup(listOf("Pilule", "Point", "Masquée"), Prefs.idleStyle(this)) {
+            sp().edit().putInt(Prefs.IDLE_STYLE, it).apply(); IslandBus.preview(0)
+        }, full().apply { topMargin = dp(10) })
+        page.addView(idle, full())
+
         section("Caméra")
         page.addView(text("Place la pilule pile sur le trou de la caméra.", 15f, cOnVariant, fRegular)
             .apply { setPadding(dp(16), 0, dp(16), dp(10)) })
@@ -346,16 +474,31 @@ class MainActivity : AppCompatActivity() {
             sliderRow("Hauteur", Prefs.H, 18, 60, Prefs.height(this), 1, R.drawable.ms_remove, R.drawable.ms_add),
         )
 
-        section("Pilule")
+        section("Fond de la pilule")
+        val bgBox = card(28f).apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        bgBox.addView(text("Couleur", 18f, cPrimary, fMedium))
+        bgBox.addView(colorChips(Prefs.BG_NAMES.indices.map { i -> previewBg(i) }, Prefs.sp(this).getInt(Prefs.BG_COLOR, 0), Prefs.BG_NAMES) {
+            sp().edit().putInt(Prefs.BG_COLOR, it).apply(); IslandBus.preview(1)
+        }, full().apply { topMargin = dp(10) })
+        bgBox.addView(text("Contour", 18f, cPrimary, fMedium).apply { setPadding(0, dp(18), 0, 0) })
+        bgBox.addView(toggleGroup(listOf("Aucun", "Fin", "Épais"), Prefs.border(this)) {
+            sp().edit().putInt(Prefs.BORDER, it).apply(); IslandBus.preview(1)
+        }, full().apply { topMargin = dp(10) })
+        page.addView(bgBox, full())
+        page.addView(View(this), LinearLayout.LayoutParams(1, dp(3)))
         group(
             sliderRow("Opacité", Prefs.OPACITY, 30, 100, Prefs.opacity(this), 5, R.drawable.ms_remove, R.drawable.ms_add, "%"),
-            sliderRow("Taille ouverte", Prefs.SCALE, 70, 130, Prefs.scale(this), 5, R.drawable.ms_remove, R.drawable.ms_add, "%"),
+            toggle(R.drawable.ms_g_sunny, 0xFFFFD60A, "Halo lumineux", "Lueur douce autour de la pilule", Prefs.GLOW, def = false) { IslandBus.preview(1) },
+            toggle(R.drawable.ms_touch_app, 0xFF6FA8FF, "Effet au toucher", "La pilule s'enfonce quand tu appuies", Prefs.TOUCH_FX),
         )
+
+        section("Pilule ouverte")
+        group(sliderRow("Taille", Prefs.SCALE, 70, 130, Prefs.scale(this), 5, R.drawable.ms_remove, R.drawable.ms_add, "%"))
 
         section("Animations")
         val anim = card(28f).apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
         anim.addView(text("Style d'ouverture", 18f, cPrimary, fMedium))
-        anim.addView(toggleGroup(listOf("Souple", "Robot"), Prefs.animStyle(this)) {
+        anim.addView(toggleGroup(listOf("Fruit", "Robot"), Prefs.animStyle(this)) {
             sp().edit().putInt(Prefs.ANIM_STYLE, it).apply(); testAnimation()
         }, full().apply { topMargin = dp(10) })
         anim.addView(text("Rebond", 18f, cPrimary, fMedium).apply { setPadding(0, dp(18), 0, 0) })
@@ -367,6 +510,9 @@ class MainActivity : AppCompatActivity() {
         group(sliderRow("Durée", Prefs.ANIM_DUR, 50, 200, Prefs.animDur(this), 10, R.drawable.ms_remove, R.drawable.ms_add, "%"))
         page.addView(filledButton("Animer", R.drawable.ms_visibility) { testAnimation() },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(56)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(16) })
+
+        page.addView(View(this), LinearLayout.LayoutParams(1, dp(16)))
+        group(toggle(R.drawable.ms_g_self_improvement, 0xFF4FB3A9, "Réduire les animations", "Ouverture rapide, sans rebond", Prefs.REDUCE_ANIM, def = false))
 
         section("Retour haptique")
         group(toggle(R.drawable.ms_vibration, 0xFFFF8FB1, "Vibrations", "Au toucher de la pilule", Prefs.HAPTICS))
@@ -619,6 +765,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Pastille qui reflète l'icône / la couleur choisies par l'utilisateur. */
+    private fun customBadge(key: String, icon: Int, tint: Long): ImageView {
+        val name = EventStyle.iconName(this, key)
+        val res = name?.let { EventStyle.resOf(this, it) }?.takeIf { it != 0 } ?: icon
+        val col = EventStyle.color(this, key).takeIf { it != 0 }?.toLong()?.and(0xFFFFFFFFL) ?: tint
+        return badge(res, col)
+    }
+
     private fun texts(title: String, subtitle: String?): LinearLayout {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(12), 0) }
         col.addView(text(title, 18f, cOnSurface, fMedium))
@@ -635,9 +789,12 @@ class MainActivity : AppCompatActivity() {
         setOnCheckedChangeListener { _, on -> onChange(on) }
     }
 
-    private fun toggle(icon: Int, tint: Long, title: String, subtitle: String, key: String, def: Boolean = true, after: () -> Unit = {}): View {
+    private fun toggle(icon: Int, tint: Long, title: String, subtitle: String, key: String, def: Boolean = true,
+                       custom: Boolean = false, after: () -> Unit = {}): View {
         val r = row()
-        r.addView(badge(icon, tint), LinearLayout.LayoutParams(dp(52), dp(52)))
+        val b = if (custom) customBadge(key, icon, tint) else badge(icon, tint)
+        if (custom) b.setOnClickListener { buildIconPicker(key, title, icon, tint) }
+        r.addView(b, LinearLayout.LayoutParams(dp(52), dp(52)))
         r.addView(texts(title, subtitle), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         r.addView(View(this).apply { setBackgroundColor(cOutlineVariant) }, LinearLayout.LayoutParams(dp(1), dp(40)).apply { marginEnd = dp(16) })
         val sw = materialSwitch(Prefs.on(this, key, def)) { on -> sp().edit().putBoolean(key, on).apply(); after() }
@@ -727,6 +884,41 @@ class MainActivity : AppCompatActivity() {
         if (selected in ids.indices) g.check(ids[selected])
         g.addOnButtonCheckedListener { _, id, isChecked -> if (isChecked) onSelect(ids.indexOf(id)) }
         return g
+    }
+
+    private fun previewBg(i: Int): Int = Prefs.bgColorAt(this, i)
+
+    /** Rangée de pastilles de couleur défilante (option : nom sous chaque pastille, 1re = « auto »). */
+    private fun colorChips(colors: List<Int>, selected: Int, names: List<String>?, autoFirst: Boolean = false, onPick: (Int) -> Unit): View {
+        val hs = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val rowL = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        hs.addView(rowL)
+        var current = selected
+        val rings = mutableListOf<View>()
+        fun paint() = rings.forEachIndexed { i, v ->
+            (v.background as GradientDrawable).setStroke(dp(3), if (i == current) cPrimary else Color.TRANSPARENT)
+        }
+        colors.forEachIndexed { i, col ->
+            val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(4), 0, dp(4), 0) }
+            val dot = FrameLayout(this).apply {
+                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.TRANSPARENT) }
+                setPadding(dp(5), dp(5), dp(5), dp(5))
+                addView(View(this@MainActivity).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL; setColor(col); setStroke(dp(1), cOutlineVariant)
+                    }
+                }, FrameLayout.LayoutParams(dp(38), dp(38)))
+                if (autoFirst && i == 0) addView(text("A", 15f, IconBadge.dark(col), fMedium).apply { gravity = Gravity.CENTER },
+                    FrameLayout.LayoutParams(dp(38), dp(38)))
+                setOnClickListener { current = i; paint(); onPick(i) }
+            }
+            rings += dot
+            cell.addView(dot, LinearLayout.LayoutParams(dp(48), dp(48)))
+            if (names != null) cell.addView(text(names[i], 12f, cOnVariant, fRegular).apply { setPadding(0, dp(4), 0, 0) })
+            rowL.addView(cell)
+        }
+        paint()
+        return hs
     }
 
     /** Titre + valeur, puis un curseur Material entre deux boutons ronds. */

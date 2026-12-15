@@ -95,17 +95,22 @@ class IslandService : AccessibilityService() {
         wm = w
 
         val v = IslandView(this) { width, height ->
-            if (view?.isAttachedToWindow == true) {
-                lp.width = width
-                lp.height = height
-                try { wm?.updateViewLayout(view, lp) } catch (_: Exception) {}
+            val vv = view
+            if (vv?.isAttachedToWindow == true) {
+                pillW = width
+                lp.width = width + 2 * vv.pad
+                lp.height = height + 2 * vv.pad
+                try { wm?.updateViewLayout(vv, lp) } catch (_: Exception) {}
+                placeBubble()
             }
         }
         view = v
+        v.onBubble = { card -> showBubble(card) }
 
         val (iw, ih) = v.currentSize()
+        pillW = iw
         lp = WindowManager.LayoutParams(
-            iw, ih,
+            iw + 2 * v.pad, ih + 2 * v.pad,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -140,14 +145,72 @@ class IslandService : AccessibilityService() {
 
     private fun positionFromPrefs() {
         val d = resources.displayMetrics.density
-        lp.y = (Prefs.offsetY(this) * d).toInt()
+        val pad = view?.pad ?: 0
+        lp.y = (Prefs.offsetY(this) * d).toInt() - pad
         lp.x = (Prefs.offsetX(this) * d).toInt()
+    }
+
+    // ---------------------------------------------------------------- bulle (deuxième carte)
+
+    private var pillW = 0
+    private var bubble: BubbleView? = null
+    private var blp: WindowManager.LayoutParams? = null
+
+    private fun showBubble(card: IslandView.Card?) {
+        val w = wm ?: return
+        val v = view ?: return
+        if (card == null) {
+            bubble?.let { b -> b.animate().scaleX(0f).scaleY(0f).setDuration(160).withEndAction { b.visibility = View.GONE }.start() }
+            return
+        }
+        var b = bubble
+        if (b == null) {
+            b = BubbleView(this, v) { v.swapBubble() }
+            val size = (Prefs.height(this) * resources.displayMetrics.density).toInt() + 2 * v.pad
+            blp = WindowManager.LayoutParams(
+                size, size,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                layoutInDisplayCutoutMode = lp.layoutInDisplayCutoutMode
+                if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
+                title = "Island bulle"
+            }
+            try { w.addView(b, blp) } catch (_: Exception) { return }
+            bubble = b
+        }
+        b.card = card
+        b.visibility = View.VISIBLE
+        b.scaleX = 0.3f; b.scaleY = 0.3f
+        b.animate().scaleX(1f).scaleY(1f).setDuration(260)
+            .setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
+        placeBubble()
+        b.invalidate()
+    }
+
+    /** La bulle se place juste à droite de la pilule. */
+    private fun placeBubble() {
+        val b = bubble ?: return
+        val p = blp ?: return
+        val v = view ?: return
+        val d = resources.displayMetrics.density
+        val size = (Prefs.height(this) * d).toInt()
+        p.width = size + 2 * v.pad
+        p.height = size + 2 * v.pad
+        p.x = (Prefs.offsetX(this) * d).toInt() + pillW / 2 + (6 * d).toInt() + size / 2
+        p.y = (Prefs.offsetY(this) * d).toInt() - v.pad
+        try { wm?.updateViewLayout(b, p) } catch (_: Exception) {}
     }
 
     private fun applyPosition() {
         val v = view ?: return
         positionFromPrefs()
         if (v.isAttachedToWindow) try { wm?.updateViewLayout(v, lp) } catch (_: Exception) {}
+        placeBubble()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -157,8 +220,9 @@ class IslandService : AccessibilityService() {
 
     // Masquée en paysage (vidéos, jeux)
     private fun updateOrientation(cfg: Configuration) {
-        view?.visibility =
-            if (cfg.orientation == Configuration.ORIENTATION_LANDSCAPE) View.GONE else View.VISIBLE
+        val vis = if (cfg.orientation == Configuration.ORIENTATION_LANDSCAPE) View.GONE else View.VISIBLE
+        view?.visibility = vis
+        if (vis == View.GONE) bubble?.visibility = View.GONE
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -174,7 +238,33 @@ class IslandService : AccessibilityService() {
         try { unregisterReceiver(battery) } catch (_: Exception) {}
         Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(prefListener)
         view?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
+        bubble?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
+        bubble = null
         view = null
         super.onDestroy()
+    }
+}
+
+/** Petite bulle ronde à côté de la pilule (deuxième carte active). Toucher = l'échanger avec la pilule. */
+class BubbleView(
+    context: android.content.Context,
+    private val island: IslandView,
+    private val onTap: () -> Unit,
+) : View(context) {
+    var card: IslandView.Card? = null
+
+    override fun onDraw(c: android.graphics.Canvas) {
+        val cd = card ?: return
+        val pad = island.pad.toFloat()
+        c.save()
+        c.translate(pad, pad)
+        island.drawBubble(c, width - 2 * pad, cd)
+        c.restore()
+        postInvalidateDelayed(if (cd == IslandView.Card.MUSIC) 120 else 500)
+    }
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        if (e.actionMasked == android.view.MotionEvent.ACTION_UP) onTap()
+        return true
     }
 }
