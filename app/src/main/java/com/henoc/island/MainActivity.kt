@@ -105,7 +105,7 @@ class MainActivity : Activity() {
 
     private fun buildNav() {
         nav.removeAllViews()
-        val items = listOf(Act.Icon.BELL_RING to "Événements", Act.Icon.SLIDERS to "Apparence", Act.Icon.GEAR to "Réglages")
+        val items = listOf(Act.Icon.PAINT to "Événements", Act.Icon.SLIDERS to "Apparence", Act.Icon.GEAR to "Réglages")
         items.forEachIndexed { i, (icon, label) ->
             val active = i == tab
             val item = LinearLayout(this).apply {
@@ -113,8 +113,8 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(16), dp(10), dp(if (active) 18 else 16), dp(10))
                 background = if (active) rounded(accent, 28) else null
-                addView(IconBadge(this@MainActivity, icon, if (active) Color.BLACK else textC, Color.TRANSPARENT, 0.9f),
-                    LinearLayout.LayoutParams(dp(26), dp(26)))
+                addView(IconBadge(this@MainActivity, icon, if (active) Color.BLACK else textC, Color.TRANSPARENT, 1f),
+                    LinearLayout.LayoutParams(dp(24), dp(24)))
                 if (active) addView(TextView(this@MainActivity).apply {
                     text = label; setTextColor(Color.BLACK); textSize = 14f; typeface = Typeface.DEFAULT_BOLD
                     setPadding(dp(8), 0, 0, 0)
@@ -170,7 +170,7 @@ class MainActivity : Activity() {
             HeadsUp.apply(this)
         }
         val hidden = Prefs.blocked(this).size
-        navRow(Act.Icon.CHECK, Act.BLUE, "Choisir les applis",
+        navRow(Act.Icon.APPS, Act.BLUE, "Choisir les applis",
             if (hidden == 0) "Toutes les applis sont affichées" else "$hidden appli${if (hidden > 1) "s" else ""} masquée${if (hidden > 1) "s" else ""}") { buildApps() }
         navRow(Act.Icon.BELL, card2, "Tester une notification", "Affiche un exemple dans la pilule") { IslandBus.preview(3) }
     }
@@ -184,10 +184,8 @@ class MainActivity : Activity() {
         page.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            addView(TextView(this@MainActivity).apply {
-                text = "‹"; textSize = 30f; setTextColor(textC)
+            addView(IconBadge(this@MainActivity, Act.Icon.BACK, textC, Color.TRANSPARENT, 0.5f).apply {
                 background = rounded(card, 24)
-                gravity = Gravity.CENTER
                 setOnClickListener { show(0) }
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
             addView(TextView(this@MainActivity).apply {
@@ -294,7 +292,7 @@ class MainActivity : Activity() {
             "Accordé (nom et batterie des écouteurs)", "Touche pour l'accorder") {
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
         }
-        navRow(Act.Icon.GEAR, card2, "Infos de l'appli", "Option grisée ? Menu ⋮ → « Autoriser les paramètres restreints »") {
+        navRow(Act.Icon.INFO, card2, "Infos de l'appli", "Option grisée ? Menu ⋮ → « Autoriser les paramètres restreints »") {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
 
@@ -466,7 +464,8 @@ class MainActivity : Activity() {
         setOnCheckedChangeListener { _, on -> onChange(on) }
     }
 
-    private fun badge(icon: Act.Icon, tint: Int) = IconBadge(this, icon, tint, tint, 0.55f)
+    /** Pastille façon Material : fond pastel + icône foncée de la même teinte. */
+    private fun badge(icon: Act.Icon, tint: Int) = IconBadge(this, icon, IconBadge.dark(tint), IconBadge.pastel(tint), 0.5f)
 
     private fun toggleRow(icon: Act.Icon, tint: Int, title: String, subtitle: String, key: String, def: Boolean = true, after: () -> Unit = {}) {
         val row = rowContainer()
@@ -481,9 +480,9 @@ class MainActivity : Activity() {
 
     private fun navRow(icon: Act.Icon, tint: Int, title: String, subtitle: String?, onClick: () -> Unit) {
         val row = rowContainer()
-        row.addView(badge(icon, if (tint == card2) textC else tint), LinearLayout.LayoutParams(dp(48), dp(48)))
+        row.addView(if (tint == card2) IconBadge(this, icon, textC, card2, 0.5f) else badge(icon, tint), LinearLayout.LayoutParams(dp(48), dp(48)))
         row.addView(texts(title, subtitle), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(TextView(this).apply { text = "›"; textSize = 24f; setTextColor(grey); setPadding(dp(6), 0, dp(4), 0) })
+        row.addView(IconBadge(this, Act.Icon.CHEVRON, grey, Color.TRANSPARENT, 1f), LinearLayout.LayoutParams(dp(24), dp(24)))
         row.setOnClickListener { onClick() }
         page.addView(row, rowParams())
     }
@@ -592,7 +591,7 @@ class MainActivity : Activity() {
     }
 }
 
-/** Pastille arrondie avec une icône Island dessinée. */
+/** Pastille arrondie avec une icône Material. */
 class IconBadge(
     context: Context,
     private val icon: Act.Icon,
@@ -600,15 +599,27 @@ class IconBadge(
     private val bgColor: Int,
     private val iconScale: Float,
 ) : View(context) {
-    private val painter = IconPainter()
+    private val painter = IconPainter(context)
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    companion object {
+        private fun mix(a: Int, b: Int, t: Float) = Color.rgb(
+            (Color.red(a) * (1 - t) + Color.red(b) * t).toInt(),
+            (Color.green(a) * (1 - t) + Color.green(b) * t).toInt(),
+            (Color.blue(a) * (1 - t) + Color.blue(b) * t).toInt(),
+        )
+        /** Fond doux (teinte éclaircie, un peu désaturée). */
+        fun pastel(tint: Int) = mix(mix(tint, 0xFF9AA0A8.toInt(), 0.25f), Color.WHITE, 0.30f)
+        /** Icône foncée de la même famille de couleur. */
+        fun dark(tint: Int) = mix(tint, 0xFF101114.toInt(), 0.78f)
+    }
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (Color.alpha(bgColor) > 0) {
-            bg.color = (bgColor and 0x00FFFFFF) or 0x40000000
-            c.drawRoundRect(0f, 0f, w, h, w * 0.32f, w * 0.32f, bg)
+            bg.color = bgColor
+            c.drawRoundRect(0f, 0f, w, h, w * 0.34f, w * 0.34f, bg)
         }
         val s = minOf(w, h) * iconScale
         painter.icon(c, icon, (w - s) / 2f, (h - s) / 2f, s, iconColor)

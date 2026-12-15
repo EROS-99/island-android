@@ -575,10 +575,16 @@ class IslandView(
         val cy = hh - dp(32f)
         val cx = w / 2f
         val gap = dp(78f)
+        // Boutons ronds : précédent / lecture (blanc) / suivant
+        fill.color = 0x2EFFFFFF
+        c.drawCircle(cx - gap, cy, dp(22f), fill)
+        c.drawCircle(cx + gap, cy, dp(22f), fill)
         fill.color = Color.WHITE
-        drawSkip(c, cx - gap, cy, dp(13f), back = true)
-        if (m?.playing == true) drawPause(c, cx, cy, dp(22f)) else drawPlay(c, cx, cy, dp(22f))
-        drawSkip(c, cx + gap, cy, dp(13f), back = false)
+        c.drawCircle(cx, cy, dp(27f), fill)
+        drawSkip(c, cx - gap, cy, dp(11f), back = true)
+        drawSkip(c, cx + gap, cy, dp(11f), back = false)
+        fill.color = Color.BLACK
+        if (m?.playing == true) drawPause(c, cx, cy, dp(15f)) else drawPlay(c, cx, cy, dp(15f))
         val rr = dp(28f)
         hits += RectF(cx - gap - rr, cy - rr, cx - gap + rr, cy + rr) to {
             IslandBus.transport?.skipToPrevious() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
@@ -647,11 +653,7 @@ class IslandView(
         if (FocusTimer.paused) drawPlay(c, b1, cy, dp(16f)) else drawPause(c, b1, cy, dp(16f))
         fill.color = 0x33FFFFFF
         c.drawCircle(b2, cy, r, fill)
-        line.color = Color.WHITE
-        line.strokeWidth = dp(2.5f)
-        val k = dp(7f)
-        c.drawLine(b2 - k, cy - k, b2 + k, cy + k, line)
-        c.drawLine(b2 + k, cy - k, b2 - k, cy + k, line)
+        painter.drawRes(c, R.drawable.ms_stop, b2 - dp(13f), cy - dp(13f), dp(26f), Color.WHITE)
         hits += RectF(b1 - r, cy - r, b1 + r, cy + r) to { FocusTimer.togglePause() }
         hits += RectF(b2 - r, cy - r, b2 + r, cy + r) to { FocusTimer.stop(); refresh() }
 
@@ -897,7 +899,7 @@ class IslandView(
         titleP.color = Color.WHITE
     }
 
-    private val painter = IconPainter()
+    private val painter = IconPainter(context)
     private fun drawIcon(c: Canvas, icon: Act.Icon, x: Float, y: Float, s: Float, color: Int) = painter.icon(c, icon, x, y, s, color)
     private fun drawBatteryIcon(c: Canvas, x: Float, y: Float, w: Float, h: Float, pct: Int, color: Int) = painter.battery(c, x, y, w, h, pct, color)
     private fun drawLock(c: Canvas, x: Float, y: Float, s: Float, color: Int, open: Float) = painter.lock(c, x, y, s, color, open)
@@ -915,10 +917,7 @@ class IslandView(
         } else {
             fill.color = 0xFF2C2C2E.toInt()
             c.drawRoundRect(rect, radius, radius, fill)
-            titleP.textSize = s * 0.55f
-            titleP.textAlign = Paint.Align.CENTER
-            c.drawText("♪", rect.centerX(), rect.centerY() + s * 0.2f, titleP)
-            titleP.textAlign = Paint.Align.LEFT
+            painter.drawRes(c, R.drawable.ms_music_note, x + s * 0.2f, y + s * 0.2f, s * 0.6f, 0xFFB0B0B5.toInt())
         }
     }
 
@@ -957,34 +956,15 @@ class IslandView(
         c.drawArc(cx - r, cy - r, cx + r, cy + r, -90f, 360f * frac.coerceIn(0f, 1f), false, line)
     }
 
-    private fun drawPlay(c: Canvas, cx: Float, cy: Float, s: Float) {
-        path.reset()
-        path.moveTo(cx - s * 0.38f, cy - s * 0.5f)
-        path.lineTo(cx + s * 0.55f, cy)
-        path.lineTo(cx - s * 0.38f, cy + s * 0.5f)
-        path.close()
-        c.drawPath(path, fill)
-    }
+    private fun drawPlay(c: Canvas, cx: Float, cy: Float, s: Float) =
+        painter.drawRes(c, R.drawable.ms_play_arrow, cx - s * 0.8f, cy - s * 0.8f, s * 1.6f, fill.color)
 
-    private fun drawPause(c: Canvas, cx: Float, cy: Float, s: Float) {
-        val bw = s * 0.28f
-        val g = s * 0.16f
-        c.drawRoundRect(cx - g - bw, cy - s / 2f, cx - g, cy + s / 2f, bw / 3f, bw / 3f, fill)
-        c.drawRoundRect(cx + g, cy - s / 2f, cx + g + bw, cy + s / 2f, bw / 3f, bw / 3f, fill)
-    }
+    private fun drawPause(c: Canvas, cx: Float, cy: Float, s: Float) =
+        painter.drawRes(c, R.drawable.ms_pause, cx - s * 0.8f, cy - s * 0.8f, s * 1.6f, fill.color)
 
-    private fun drawSkip(c: Canvas, cx: Float, cy: Float, s: Float, back: Boolean) {
-        val dir = if (back) -1f else 1f
-        for (k in 0..1) {
-            val ox = cx + dir * (k * s - s * 0.5f)
-            path.reset()
-            path.moveTo(ox, cy - s * 0.6f)
-            path.lineTo(ox + dir * s, cy)
-            path.lineTo(ox, cy + s * 0.6f)
-            path.close()
-            c.drawPath(path, fill)
-        }
-    }
+    private fun drawSkip(c: Canvas, cx: Float, cy: Float, s: Float, back: Boolean) =
+        painter.drawRes(c, if (back) R.drawable.ms_skip_previous else R.drawable.ms_skip_next,
+            cx - s * 1.1f, cy - s * 1.1f, s * 2.2f, fill.color)
 
     // ------------------------------------------------------------------ utilitaires
 
