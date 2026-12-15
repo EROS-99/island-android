@@ -333,6 +333,8 @@ class IslandView(
             }
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; gestureDone = false; dragX = 0f
+                h.removeCallbacks(longPress)
+                if (expanded == null && !isPanel(mode)) h.postDelayed(longPress, 450)
                 // Empêche le système de nous voler le geste
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
@@ -340,6 +342,7 @@ class IslandView(
                 if (gestureDone) return true
                 val dx = e.x - downX
                 val dy = e.y - downY
+                if (hypot(dx, dy) > dp(14f)) h.removeCallbacks(longPress)
                 if (abs(dx) > dp(26f) && abs(dx) > abs(dy) * 1.2f) {
                     // Glissement détecté dès le mouvement (sans attendre le lever du doigt)
                     gestureDone = true; dragX = 0f
@@ -353,6 +356,7 @@ class IslandView(
                 }
             }
             MotionEvent.ACTION_UP -> {
+                h.removeCallbacks(longPress)
                 val moved = hypot(e.x - downX, e.y - downY)
                 if (!gestureDone && moved < dp(16f)) {
                     haptic()
@@ -362,6 +366,7 @@ class IslandView(
                 if (dragX != 0f) { dragX = 0f; invalidate() }
             }
             MotionEvent.ACTION_CANCEL -> {
+                h.removeCallbacks(longPress)
                 // Si le système a interrompu un glissement déjà bien entamé, on l'applique quand même
                 val dx = e.x - downX
                 if (!gestureDone && abs(dx) > dp(20f)) onSwipe(if (dx < 0) 1 else -1)
@@ -401,12 +406,10 @@ class IslandView(
             goTo(p[(i + dir + p.size) % p.size])
             h.postDelayed(autoCollapse, 8000)
             return
-        } else if (FocusTimer.active && IslandBus.media != null) {
-            preferMusic = !preferMusic
         } else {
-            // Pilule fermée : on l'ouvre directement sur la page adaptée
-            expanded = defaultPage()
-            h.postDelayed(autoCollapse, 8000)
+            // Pilule fermée : action choisie dans les réglages (Gestes)
+            runGesture(if (dir > 0) Gestures.LEFT else Gestures.RIGHT)
+            return
         }
         refresh()
     }
@@ -447,11 +450,66 @@ class IslandView(
                 }
             }
             else -> {
-                temp = null
-                expanded = defaultPage()
-                h.postDelayed(autoCollapse, 8000)
-                refresh()
+                if (Gestures.action(context, Gestures.DOUBLE) == Gestures.NONE) {
+                    runGesture(Gestures.TAP)
+                } else if (pendingTap) {
+                    // deuxième appui rapide → double appui
+                    pendingTap = false
+                    h.removeCallbacks(singleTap)
+                    runGesture(Gestures.DOUBLE)
+                } else {
+                    pendingTap = true
+                    h.postDelayed(singleTap, 260)
+                }
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ gestes
+
+    private var pendingTap = false
+    private val singleTap = Runnable { pendingTap = false; runGesture(Gestures.TAP) }
+    private val longPress = Runnable {
+        if (!gestureDone && Gestures.action(context, Gestures.LONG) != Gestures.NONE) {
+            gestureDone = true
+            if (haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            runGesture(Gestures.LONG)
+        }
+    }
+
+    private fun openPanel(page: Mode? = null) {
+        temp = null
+        expanded = page ?: defaultPage()
+        if (page != null) lastPage = page
+        h.removeCallbacks(autoCollapse)
+        h.postDelayed(autoCollapse, 8000)
+        refresh()
+    }
+
+    /** Exécute l'action associée à un geste. */
+    private fun runGesture(key: String) {
+        val t = IslandBus.transport
+        when (Gestures.action(context, key)) {
+            Gestures.OPEN -> openPanel()
+            Gestures.PLAY_PAUSE -> when {
+                t == null -> mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                IslandBus.media?.playing == true -> t.pause()
+                else -> t.play()
+            }
+            Gestures.NEXT -> t?.skipToNext() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+            Gestures.PREV -> t?.skipToPrevious() ?: mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            Gestures.CONTROLS -> openPanel(Mode.X_CTRL)
+            Gestures.TIMER -> openPanel(Mode.X_TIMER)
+            Gestures.TORCH -> Controls.torch(context)
+            Gestures.DND -> Controls.dnd(context)
+            Gestures.SCREENSHOT -> Controls.screenshot()
+            Gestures.LOCK -> Controls.lock()
+            Gestures.APP -> Gestures.app(context, key)?.let { pkg ->
+                context.packageManager.getLaunchIntentForPackage(pkg)?.let {
+                    try { context.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+                }
+            }
+            else -> {}
         }
     }
 

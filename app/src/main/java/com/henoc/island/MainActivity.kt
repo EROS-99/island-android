@@ -194,6 +194,14 @@ class MainActivity : AppCompatActivity() {
             toggle(R.drawable.ms_volume_up, 0xFFB69CFF, "Volume", "Quand tu changes le volume", Prefs.CARD_VOLUME),
         )
 
+        section("Gestes")
+        val gIcons = listOf(R.drawable.ms_touch_app, R.drawable.ms_touch_app, R.drawable.ms_touch_app,
+            R.drawable.ms_chevron_left, R.drawable.ms_chevron_right)
+        val gTints = listOf(0xFFFFB86BL, 0xFFFFB86BL, 0xFFFF8FB1L, 0xFFB69CFFL, 0xFFB69CFFL)
+        group(*Gestures.gestures.mapIndexed { i, g ->
+            link(gIcons[i], gTints[i], g.label, Gestures.describe(this, g.key)) { buildGesturePicker(g) }
+        }.toTypedArray())
+
         section("Notifications")
         val hidden = Prefs.blocked(this).size
         group(
@@ -203,6 +211,69 @@ class MainActivity : AppCompatActivity() {
                 if (hidden == 0) "Toutes les applis" else "$hidden masquée${if (hidden > 1) "s" else ""}") { buildApps() },
             link(R.drawable.ms_visibility, 0xFFB69CFF, "Aperçu", "Afficher une notification de test") { IslandBus.preview(3) },
         )
+    }
+
+    // ================================================================ choix d'une action de geste
+
+    private fun subPage(title: String, hint: String?) {
+        page.removeAllViews()
+        refreshers.clear()
+        toolbar.visibility = View.GONE
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(iconButton(R.drawable.ms_arrow_back) { show(0) }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        bar.addView(text(title, 26f, cOnSurface, fMedium).apply { setPadding(dp(14), 0, 0, 0) })
+        page.addView(bar)
+        if (hint != null) page.addView(text(hint, 15f, cOnVariant, fRegular).apply { setPadding(dp(4), dp(16), dp(4), dp(12)) })
+        scroll.scrollTo(0, 0)
+    }
+
+    private fun buildGesturePicker(g: Gestures.Gesture) {
+        subPage(g.label, "Que doit faire la pilule fermée ?")
+        val current = Gestures.action(this, g.key)
+        group(*Gestures.actions.map { a ->
+            val r = row()
+            r.addView(badge(a.icon, if (a.id == current) 0xFFFFB86B else 0xFF9AA4B2), LinearLayout.LayoutParams(dp(52), dp(52)))
+            r.addView(texts(a.label, if (a.id == Gestures.APP && current == Gestures.APP) Gestures.describe(this, g.key) else null),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (a.id == current) r.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ms_check_circle)
+                imageTintList = ColorStateList.valueOf(cPrimary)
+            }, LinearLayout.LayoutParams(dp(28), dp(28)))
+            r.setOnClickListener {
+                if (a.id == Gestures.APP) buildAppPicker(g)
+                else { Gestures.set(this, g.key, a.id); show(0) }
+            }
+            r
+        }.toTypedArray())
+    }
+
+    private fun buildAppPicker(g: Gestures.Gesture) {
+        subPage("Choisir une appli", "${g.label} ouvrira cette appli.")
+        val loading = text("Chargement…", 15f, cOnVariant, fRegular).apply { setPadding(dp(4), 0, 0, 0) }
+        page.addView(loading)
+        Thread {
+            val pm = packageManager
+            val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .map { it.activityInfo.applicationInfo }
+                .distinctBy { it.packageName }
+                .map { Triple(it.packageName, pm.getApplicationLabel(it).toString(), it) }
+                .sortedBy { it.second.lowercase() }
+            main.post {
+                if (toolbar.visibility == View.VISIBLE) return@post
+                page.removeView(loading)
+                group(*apps.map { (pkg, label, info) ->
+                    val r = row()
+                    r.addView(ImageView(this).apply {
+                        try { setImageDrawable(pm.getApplicationIcon(info)) } catch (_: Exception) {}
+                    }, LinearLayout.LayoutParams(dp(40), dp(40)))
+                    r.addView(text(label, 17f, cOnSurface, fMedium).apply {
+                        maxLines = 1; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(16), 0, dp(8), 0)
+                    }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    r.setOnClickListener { Gestures.set(this, g.key, Gestures.APP, pkg); show(0) }
+                    r
+                }.toTypedArray())
+            }
+        }.start()
     }
 
     // ================================================================ liste des applis
