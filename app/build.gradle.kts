@@ -11,8 +11,8 @@ android {
         applicationId = "com.henoc.island"
         minSdk = 29
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.1"
+        versionCode = 13
+        versionName = "2.2"
     }
     // Clé de signature permanente (ne JAMAIS la perdre : sans elle, plus de mises à jour possibles)
     val ks = rootProject.file("keystore/island.jks")

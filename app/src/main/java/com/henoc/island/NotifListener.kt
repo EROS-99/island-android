@@ -136,6 +136,7 @@ class NotifListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap) {
         if (sbn.packageName == packageName) return
+        if (!Prefs.appAllowed(this, sbn.packageName)) return
         val n = sbn.notification ?: return
         if (sbn.isOngoing) return
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return

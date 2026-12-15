@@ -18,14 +18,15 @@ data class Act(
     val start: Long = SystemClock.uptimeMillis(),
 ) {
     enum class Anim { IN, OUT }
-    enum class Icon { EARBUDS, HEADPHONES, SPEAKER, BOLT, MOON, BELL, BELL_OFF, VIBRATE, FACE, WIFI, BLUETOOTH, DATA, TORCH, SCREENSHOT }
-    enum class Right { NONE, TEXT, RING, BATTERY, LOCK_CLOSED, LOCK_OPEN }
+    enum class Icon { EARBUDS, HEADPHONES, SPEAKER, BOLT, MOON, BELL, BELL_OFF, VIBRATE, FACE, WIFI, BLUETOOTH, DATA, TORCH, SCREENSHOT, MUSIC, TIMER, BATTERY, CHECK, BELL_RING, SLIDERS, GEAR, PALETTE }
+    enum class Right { NONE, TEXT, RING, BATTERY, LOCK_CLOSED, LOCK_OPEN, CHECK }
 
     companion object {
         const val GREEN = 0xFF30D158.toInt()
         const val RED = 0xFFFF453A.toInt()
         const val PURPLE = 0xFFBF5AF2.toInt()
         const val GREY = 0xFF98989F.toInt()
+        const val BLUE = 0xFF0A84FF.toInt()
         fun levelColor(p: Int) = if (p in 0..20) RED else GREEN
     }
 }

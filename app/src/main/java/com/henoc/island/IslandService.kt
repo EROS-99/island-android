@@ -52,8 +52,8 @@ class IslandService : AccessibilityService() {
                     activities.onBattery(pct, ch, firstBattery)
                     firstBattery = false
                 }
-                Intent.ACTION_POWER_CONNECTED -> view?.showCharging()
-                Intent.ACTION_POWER_DISCONNECTED -> view?.showUnplugged()
+                Intent.ACTION_POWER_CONNECTED -> if (Prefs.on(c, Prefs.EV_CHARGE_ON)) view?.showCharging()
+                Intent.ACTION_POWER_DISCONNECTED -> if (Prefs.on(c, Prefs.EV_CHARGE_OFF)) view?.showUnplugged()
             }
         }
     }

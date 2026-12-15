@@ -12,6 +12,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -52,6 +56,7 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
         }
 
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            if (!Prefs.on(ctx, Prefs.EV_BT_OFF)) return
             for (d in removed) {
                 if (!d.isSink) continue
                 val wired = d.type in WIRED
@@ -86,6 +91,7 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
     } catch (_: Throwable) { -1 }
 
     private fun announce(info: AudioDeviceInfo, wired: Boolean) {
+        if (!Prefs.on(ctx, Prefs.EV_BT_ON)) return
         val dev = if (wired) null else btDevice(info.address)
         val name = (try { dev?.name } catch (_: SecurityException) { null })
             ?: info.productName?.toString()?.takeIf { it.isNotBlank() }
@@ -132,6 +138,9 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> if (!Prefs.on(c, Prefs.EV_UNLOCK)) return
+            }
+            when (i.action) {
                 Intent.ACTION_SCREEN_ON -> {
                     val locked = c.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
                     if (locked) view()?.showActivity(
@@ -142,6 +151,7 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
 
                 NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
                     lastDnd = SystemClock.uptimeMillis()
+                    if (!Prefs.on(c, Prefs.EV_DND)) return
                     // Effet de bord du bouton Sonnerie/Vibreur : on n'affiche rien
                     if (SystemClock.uptimeMillis() - Controls.lastRingerChange < 1500) return
                     val f = c.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter
@@ -156,6 +166,7 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
 
                 AudioManager.RINGER_MODE_CHANGED_ACTION -> {
                     if (isInitialStickyBroadcast) return
+                    if (!Prefs.on(c, Prefs.EV_RINGER)) return
                     if (SystemClock.uptimeMillis() - lastDnd < 2000) return   // déjà affiché par Ne pas déranger
                     val a = when (i.getIntExtra(AudioManager.EXTRA_RINGER_MODE, -1)) {
                         AudioManager.RINGER_MODE_SILENT ->
@@ -188,6 +199,7 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
         if (initial) { lowWarnedAt = threshold; return }
         if (threshold < lowWarnedAt) {
             lowWarnedAt = threshold
+            if (!Prefs.on(ctx, Prefs.EV_BATT_LOW)) return
             view()?.showActivity(
                 Act(null, left = "Batterie faible", right = Act.Right.BATTERY, rightText = "$pct %",
                     color = Act.RED, percent = pct),
@@ -196,8 +208,32 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
         }
     }
 
+    // ---------------------------------------------------------------- Wi‑Fi
+
+    private var wifiReadyAt = 0L
+    private val wifiCb = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            h.post {
+                if (SystemClock.uptimeMillis() < wifiReadyAt || !Prefs.on(ctx, Prefs.EV_WIFI)) return@post
+                view()?.showActivity(Act(Act.Icon.WIFI, Act.BLUE, right = Act.Right.CHECK, color = Act.GREEN, tag = "wifi"), 2200)
+            }
+        }
+        override fun onLost(network: Network) {
+            h.post {
+                if (SystemClock.uptimeMillis() < wifiReadyAt || !Prefs.on(ctx, Prefs.EV_WIFI)) return@post
+                view()?.showActivity(Act(Act.Icon.WIFI, Act.GREY, right = Act.Right.TEXT, rightText = "Déconnecté",
+                    color = Act.GREY, anim = Act.Anim.OUT, tag = "wifi"), 2200)
+            }
+        }
+    }
+
     fun start() {
         am?.registerAudioDeviceCallback(audioCb, h)
+        try {
+            wifiReadyAt = SystemClock.uptimeMillis() + 3000   // ignore l'état déjà connecté au démarrage
+            ctx.getSystemService(ConnectivityManager::class.java)?.registerNetworkCallback(
+                NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiCb)
+        } catch (_: Exception) {}
         val f = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
@@ -210,6 +246,7 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
     }
 
     fun stop() {
+        try { ctx.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(wifiCb) } catch (_: Exception) {}
         try { am?.unregisterAudioDeviceCallback(audioCb) } catch (_: Exception) {}
         try { ctx.unregisterReceiver(receiver) } catch (_: Exception) {}
         h.removeCallbacksAndMessages(null)
