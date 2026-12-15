@@ -46,6 +46,10 @@ class IconPainter(private val ctx: Context) {
         Act.Icon.CHEVRON -> R.drawable.ms_chevron_right
         Act.Icon.BACK -> R.drawable.ms_arrow_back
         Act.Icon.TOUCH -> R.drawable.ms_touch_app
+        Act.Icon.VOLUME -> R.drawable.ms_volume_up
+        Act.Icon.VOLUME_OFF -> R.drawable.ms_volume_off
+        Act.Icon.CALL -> R.drawable.ms_call
+        Act.Icon.DOWNLOAD -> R.drawable.ms_download
     }
 
     /** Dessine une icône Material dans le carré (x, y, s). */

@@ -18,6 +18,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -180,6 +181,20 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
                     a?.let { view()?.showActivity(it, 2000) }
                 }
 
+                "android.media.VOLUME_CHANGED_ACTION" -> {
+                    if (i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) != AudioManager.STREAM_MUSIC) return
+                    if (!Prefs.on(c, Prefs.CARD_VOLUME)) return
+                    val a = am ?: return
+                    val max = a.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                    val pct = a.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / max
+                    view()?.showActivity(
+                        Act(if (pct == 0) Act.Icon.VOLUME_OFF else Act.Icon.VOLUME, right = Act.Right.BAR,
+                            percent = pct, color = Color.WHITE, tag = "vol", anim = Act.Anim.IN,
+                            start = view()?.currentAct?.takeIf { it.tag == "vol" }?.start ?: SystemClock.uptimeMillis()),
+                        1600,
+                    )
+                }
+
                 "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED" -> {
                     val p = i.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL", -1)
                     val cur = view()?.currentAct ?: return
@@ -240,6 +255,7 @@ class Activities(private val ctx: Context, private val view: () -> IslandView?) 
             addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
             addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
             addAction("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED")
+            addAction("android.media.VOLUME_CHANGED_ACTION")
         }
         if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(receiver, f, Context.RECEIVER_EXPORTED)
         else ctx.registerReceiver(receiver, f)

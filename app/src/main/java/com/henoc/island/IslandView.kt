@@ -40,7 +40,7 @@ class IslandView(
     private val onResize: (Int, Int) -> Unit,
 ) : View(context), IslandBus.Listener {
 
-    enum class Mode { IDLE, MUSIC, TIMER, CHARGE, ACT, NOTIF, X_MUSIC, X_TIMER, X_CTRL, X_INFO }
+    enum class Mode { IDLE, MUSIC, TIMER, CHARGE, ACT, NOTIF, CALL, PROGRESS, X_MUSIC, X_TIMER, X_CTRL, X_INFO, X_PROG }
 
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
@@ -67,6 +67,7 @@ class IslandView(
     private val autoCollapse = Runnable { expanded = null; refresh() }
 
     private var accent = Color.WHITE
+    private var accentDeep = Color.DKGRAY
     private var lastArt: Bitmap? = null
     private val hits = mutableListOf<Pair<RectF, () -> Unit>>()
 
@@ -142,6 +143,9 @@ class IslandView(
             Mode.X_MUSIC -> dp(372f) * k to (dp(178f) + header()) * k
             Mode.X_CTRL -> dp(352f) * k to (dp(172f) + header()) * k
             Mode.X_TIMER, Mode.X_INFO -> dp(352f) * k to (dp(134f) + header()) * k
+            Mode.CALL -> (baseW + dp(112f)) to baseH
+            Mode.PROGRESS -> (baseW + dp(80f)) to baseH
+            Mode.X_PROG -> dp(352f) * k to dp(112f) * k
         }
         return min(w, maxW) to hh
     }
@@ -150,9 +154,12 @@ class IslandView(
         val c = context
         val timer = FocusTimer.active && Prefs.on(c, Prefs.CARD_TIMER)
         val music = IslandBus.media?.playing == true && Prefs.on(c, Prefs.CARD_MEDIA)
+        if (IslandBus.call != null && Prefs.on(c, Prefs.CARD_CALL)) return Mode.CALL
+        val prog = IslandBus.progress != null && Prefs.on(c, Prefs.CARD_PROGRESS)
         return when {
             timer && preferMusic && music -> Mode.MUSIC
             timer -> Mode.TIMER
+            prog && !music -> Mode.PROGRESS
             music -> Mode.MUSIC
             charging && batteryLevel >= 0 && Prefs.on(c, Prefs.CARD_CHARGE) -> Mode.CHARGE  // en charge : jamais vide
             else -> Mode.IDLE
@@ -189,7 +196,8 @@ class IslandView(
     private fun needsFrames() =
         ((mode == Mode.MUSIC || mode == Mode.X_MUSIC) && IslandBus.media?.playing == true) ||
             (mode == Mode.ACT && SystemClock.uptimeMillis() - (act?.start ?: 0L) < 900) ||
-            mode == Mode.CHARGE || mode == Mode.X_CTRL || mode == Mode.X_INFO
+            mode == Mode.CHARGE || mode == Mode.X_CTRL || mode == Mode.X_INFO || mode == Mode.CALL ||
+            mode == Mode.X_PROG || (mode == Mode.PROGRESS && IslandBus.progress?.indeterminate == true)
 
     // ------------------------------------------------------------------ événements
 
@@ -208,7 +216,7 @@ class IslandView(
 
     override fun onMediaChanged() {
         val art = IslandBus.media?.art
-        if (art !== lastArt) { lastArt = art; accent = accentOf(art) }
+        if (art !== lastArt) { lastArt = art; accent = accentOf(art); accentDeep = deepOf(art) }
         refresh()
     }
 
@@ -226,6 +234,12 @@ class IslandView(
     }
 
     override fun onTimerChanged() = refresh()
+
+    override fun onStateChanged() {
+        // Fin d'appel / fin de téléchargement : on referme le panneau de progression
+        if (expanded == Mode.X_PROG && IslandBus.progress == null) expanded = null
+        refresh()
+    }
 
     override fun onPreview(kind: Int) {
         h.removeCallbacks(autoCollapse)
@@ -419,6 +433,9 @@ class IslandView(
                 temp = null; notif = null
                 refresh()
             }
+            Mode.CALL -> { IslandBus.call?.intent?.let { send(it) } }
+            Mode.PROGRESS -> { temp = null; expanded = Mode.X_PROG; h.postDelayed(autoCollapse, 6000); refresh() }
+            Mode.X_PROG -> { IslandBus.progress?.intent?.let { send(it) }; expanded = null; refresh() }
             Mode.X_MUSIC, Mode.X_TIMER, Mode.X_CTRL, Mode.X_INFO -> {
                 val hit = hits.firstOrNull { it.first.contains(x, y) }
                 if (hit != null) {
@@ -456,9 +473,17 @@ class IslandView(
         val hh = height.toFloat()
         val panel = isPanel(mode)
         // Les panneaux ouverts et les notifs suivent le réglage « Taille des panneaux »
-        val k = if (panel || mode == Mode.NOTIF) effScale() else 1f
-        val r = min(hh / 2f, if (panel || mode == Mode.NOTIF) dp(48f) * k else dp(40f))
+        val k = if (panel || mode == Mode.NOTIF || mode == Mode.X_PROG) effScale() else 1f
+        val r = min(hh / 2f, if (panel || mode == Mode.NOTIF || mode == Mode.X_PROG) dp(48f) * k else dp(40f))
         c.drawRoundRect(0f, 0f, w, hh, r, r, bg)
+        // Lecteur ouvert : fond dégradé tiré de la pochette
+        if (mode == Mode.X_MUSIC && IslandBus.media?.art != null) {
+            val a2 = (contentAlpha * 0.55f * (bg.alpha / 255f) * 255).toInt()
+            fill.shader = LinearGradient(0f, 0f, w * 0.9f, hh,
+                Color.argb(a2, Color.red(accentDeep), Color.green(accentDeep), Color.blue(accentDeep)), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawRoundRect(0f, 0f, w, hh, r, r, fill)
+            fill.shader = null
+        }
         hits.clear()
 
         val a = (contentAlpha * 255).toInt().coerceAtLeast(1) // ≥1 : les zones tactiles restent actives
@@ -472,6 +497,9 @@ class IslandView(
             Mode.MUSIC, Mode.TIMER -> drawCompact(c, cw, ch)
             Mode.ACT -> drawAct(c, cw, ch)
             Mode.CHARGE -> drawChargeIdle(c, cw, ch)
+            Mode.CALL -> drawCall(c, cw, ch)
+            Mode.PROGRESS -> drawProgress(c, cw, ch)
+            Mode.X_PROG -> drawXProg(c, cw, ch)
             Mode.NOTIF -> drawNotif(c, cw, ch)
             else -> {
                 drawTabs(c, cw)
@@ -497,7 +525,7 @@ class IslandView(
         if (k != 1f) for (hit in hits) hit.first.apply { left *= k; top *= k; right *= k; bottom *= k }
 
         if (needsFrames()) postInvalidateDelayed(
-            when (mode) { Mode.CHARGE -> 60; Mode.X_CTRL, Mode.X_INFO -> 700; else -> 33 }
+            when (mode) { Mode.CHARGE -> 60; Mode.X_CTRL, Mode.X_INFO, Mode.CALL -> 500; else -> 33 }
         )
     }
 
@@ -553,16 +581,10 @@ class IslandView(
         c.drawText(ellip(m?.artist ?: "Touche ▶ pour reprendre ta musique", subP, avail), tx, p + dp(48f), subP)
         if (m != null) drawBars(c, w - p, p + dp(18f), dp(20f))
 
-        // Progression
+        // Progression : partie écoulée en vague (animée pendant la lecture), reste en trait fin
         val py = p + s + dp(18f)
         val prog = if (m != null && m.durationMs > 0) m.currentPosition().toFloat() / m.durationMs else 0f
-        line.strokeWidth = dp(4f)
-        line.color = track
-        c.drawLine(p, py, w - p, py, line)
-        if (prog > 0f) {
-            line.color = accent  // couleur tirée de la pochette
-            c.drawLine(p, py, p + (w - 2 * p) * prog.coerceIn(0f, 1f), py, line)
-        }
+        drawWave(c, p, w - p, py, prog, accent, m?.playing == true)
         if (m != null && m.durationMs > 0) {
             subP.textSize = dp(11f)
             c.drawText(fmt(m.currentPosition()), p, py + dp(16f), subP)
@@ -803,6 +825,92 @@ class IslandView(
         subP.color = grey
     }
 
+    /** Barre de progression Material 3 Expressive : vague jusqu'au curseur, trait simple après. */
+    private fun drawWave(c: Canvas, x0: Float, x1: Float, y: Float, frac: Float, color: Int, moving: Boolean) {
+        val xp = x0 + (x1 - x0) * frac.coerceIn(0f, 1f)
+        line.strokeWidth = dp(4f)
+        line.color = track
+        if (xp + dp(8f) < x1) c.drawLine(xp + dp(8f), y, x1, y, line)
+        line.color = color
+        if (xp > x0 + dp(2f)) {
+            val amp = dp(3f)
+            val wl = dp(16f)
+            val ph = if (moving) (SystemClock.uptimeMillis() % 1600L) / 1600f * 2f * Math.PI.toFloat() else 0f
+            path.reset()
+            var x = x0
+            path.moveTo(x, y + amp * sin(-ph))
+            while (x < xp - dp(4f)) {
+                x = min(x + dp(2f), xp - dp(4f))
+                path.lineTo(x, y + amp * sin((x - x0) / wl * 2f * Math.PI.toFloat() - ph))
+            }
+            c.drawPath(path, line)
+        }
+        fill.color = color
+        c.drawRoundRect(xp - dp(2f), y - dp(9f), xp + dp(2f), y + dp(9f), dp(2f), dp(2f), fill)
+    }
+
+    // ------------------------------------------------------------------ appels et progression
+
+    private fun drawCall(c: Canvas, w: Float, hh: Float) {
+        val call = IslandBus.call ?: return
+        val icon = hh * 0.68f
+        val pad = (hh - icon) / 2f
+        val left = pad + dp(5f)
+        val right = w - pad - dp(7f)
+        // pastille verte avec le combiné (pulse si appel entrant)
+        val pulse = if (call.incoming) 0.85f + 0.15f * sin(SystemClock.uptimeMillis() / 180.0).toFloat() else 1f
+        fill.color = Act.GREEN
+        c.drawCircle(left + icon / 2f, hh / 2f, icon / 2f * pulse, fill)
+        drawIcon(c, Act.Icon.CALL, left + icon * 0.22f, pad + icon * 0.22f, icon * 0.56f, Color.BLACK)
+        val ts = hh * 0.40f
+        titleP.textSize = ts
+        titleP.textAlign = Paint.Align.RIGHT
+        titleP.color = Act.GREEN
+        val label = if (call.incoming || call.startedAt <= 0) call.name
+        else fmt(System.currentTimeMillis() - call.startedAt)
+        c.drawText(ellip(label, titleP, w - icon - pad * 2 - dp(24f)), right, hh / 2f + ts * 0.36f, titleP)
+        titleP.textAlign = Paint.Align.LEFT
+        titleP.color = Color.WHITE
+    }
+
+    private fun drawProgress(c: Canvas, w: Float, hh: Float) {
+        val pr = IslandBus.progress ?: return
+        val icon = hh * 0.66f
+        val pad = (hh - icon) / 2f
+        val left = pad + dp(5f)
+        val right = w - pad - dp(7f)
+        drawDrawable(c, pr.icon, left, pad, icon, icon / 2f)
+        val r = icon / 2f - dp(1.5f)
+        val cx = right - icon / 2f
+        if (pr.indeterminate) {
+            line.strokeWidth = dp(2.6f)
+            line.color = track
+            c.drawCircle(cx, hh / 2f, r, line)
+            line.color = Act.BLUE
+            val a = (SystemClock.uptimeMillis() % 1000L) / 1000f * 360f
+            c.drawArc(cx - r, hh / 2f - r, cx + r, hh / 2f + r, a, 90f, false, line)
+        } else drawRing(c, cx, hh / 2f, r, pr.fraction(), Act.BLUE)
+    }
+
+    private fun drawXProg(c: Canvas, w: Float, hh: Float) {
+        val pr = IslandBus.progress ?: return
+        val p = dp(20f)
+        val s = dp(48f)
+        drawDrawable(c, pr.icon, p, p, s, s * 0.28f)
+        val tx = p + s + dp(14f)
+        titleP.textSize = dp(15f)
+        subP.textSize = dp(13.5f)
+        val pct = if (pr.indeterminate) "" else "${(pr.fraction() * 100).toInt()} %"
+        c.drawText(ellip(pr.appLabel, titleP, w - tx - p - dp(50f)), tx, p + dp(20f), titleP)
+        c.drawText(ellip(pr.title, subP, w - tx - p), tx, p + dp(40f), subP)
+        titleP.textAlign = Paint.Align.RIGHT
+        titleP.color = Act.BLUE
+        c.drawText(pct, w - p, p + dp(20f), titleP)
+        titleP.textAlign = Paint.Align.LEFT
+        titleP.color = Color.WHITE
+        drawWave(c, p, w - p, hh - dp(24f), if (pr.indeterminate) 1f else pr.fraction(), Act.BLUE, true)
+    }
+
     // ------------------------------------------------------------------ activités
 
     private fun drawAct(c: Canvas, w: Float, hh: Float) {
@@ -862,6 +970,17 @@ class IslandView(
                 if (a.rightText != null) c.drawText(a.rightText, right - bw - dp(8f), base, titleP)
             }
             Act.Right.CHECK -> drawIcon(c, Act.Icon.CHECK, right - icon, pad, icon, a.color)
+            Act.Right.BAR -> {
+                // barre de volume : piste + remplissage
+                val bw = w * 0.42f
+                val bh = hh * 0.22f
+                val by = hh / 2f - bh / 2f
+                fill.color = track
+                c.drawRoundRect(right - bw, by, right, by + bh, bh / 2f, bh / 2f, fill)
+                fill.color = a.color
+                val fw = bw * (a.percent.coerceIn(0, 100) / 100f)
+                if (fw > 0f) c.drawRoundRect(right - bw, by, right - bw + max(fw, bh), by + bh, bh / 2f, bh / 2f, fill)
+            }
             Act.Right.LOCK_CLOSED, Act.Right.LOCK_OPEN -> {
                 val open = if (a.right == Act.Right.LOCK_OPEN)
                     ((SystemClock.uptimeMillis() - a.start) / 350f).coerceIn(0f, 1f) else 0f
@@ -974,6 +1093,19 @@ class IslandView(
     private fun fmt(ms: Long): String {
         val s = (ms / 1000).coerceAtLeast(0)
         return "%d:%02d".format(s / 60, s % 60)
+    }
+
+    /** Couleur dominante saturée (pour le fond dégradé du lecteur). */
+    private fun deepOf(b: Bitmap?): Int {
+        if (b == null) return Color.DKGRAY
+        return try {
+            val px = Bitmap.createScaledBitmap(b, 1, 1, true).getPixel(0, 0)
+            val hsv = FloatArray(3)
+            Color.colorToHSV(px, hsv)
+            hsv[1] = max(hsv[1], 0.55f)
+            hsv[2] = 0.75f
+            Color.HSVToColor(hsv)
+        } catch (_: Exception) { Color.DKGRAY }
     }
 
     private fun accentOf(b: Bitmap?): Int {

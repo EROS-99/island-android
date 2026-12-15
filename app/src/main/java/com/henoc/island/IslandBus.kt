@@ -26,6 +26,27 @@ data class MediaInfo(
     }
 }
 
+data class CallInfo(
+    val key: String,
+    val name: String,
+    val startedAt: Long,      // System.currentTimeMillis() du début d'appel (0 si entrant)
+    val incoming: Boolean,
+    val intent: PendingIntent?,
+)
+
+data class ProgressInfo(
+    val key: String,
+    val appLabel: String,
+    val title: String,
+    val progress: Int,
+    val max: Int,
+    val indeterminate: Boolean,
+    val icon: Drawable?,
+    val intent: PendingIntent?,
+) {
+    fun fraction() = if (max > 0) (progress.toFloat() / max).coerceIn(0f, 1f) else 0f
+}
+
 data class NotifInfo(
     val pkg: String,
     val appLabel: String,
@@ -43,7 +64,16 @@ object IslandBus {
         fun onTimerChanged()
         fun onTimerFinished()
         fun onPreview(kind: Int) {}
+        fun onStateChanged() {}
     }
+
+    @Volatile var call: CallInfo? = null
+        private set
+    @Volatile var progress: ProgressInfo? = null
+        private set
+
+    fun setCall(c: CallInfo?) { main.post { call = c; listener?.onStateChanged() } }
+    fun setProgress(pr: ProgressInfo?) { main.post { progress = pr; listener?.onStateChanged() } }
 
     @Volatile var media: MediaInfo? = null
         private set
@@ -99,6 +129,9 @@ object Prefs {
     const val CARD_MEDIA = "card_media"
     const val CARD_TIMER = "card_timer"
     const val CARD_CHARGE = "card_charge"
+    const val CARD_VOLUME = "card_volume"
+    const val CARD_PROGRESS = "card_progress"
+    const val CARD_CALL = "card_call"
     // Animations / retour haptique
     const val ANIM_STYLE = "anim_style"   // 0 souple, 1 sec
     const val BOUNCE = "bounce"           // 0 aucun … 3 max

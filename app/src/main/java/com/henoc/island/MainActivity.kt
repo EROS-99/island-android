@@ -189,6 +189,9 @@ class MainActivity : AppCompatActivity() {
             toggle(R.drawable.ms_play_arrow, 0xFFFF8FB1, "Lecteur média", "Quand une musique est en cours", Prefs.CARD_MEDIA) { IslandBus.preview(0) },
             toggle(R.drawable.ms_timer, 0xFFFFB86B, "Minuteur", "Quand le minuteur focus tourne", Prefs.CARD_TIMER) { IslandBus.preview(0) },
             toggle(R.drawable.ms_bolt, 0xFF5BD68A, "Charge", "Tant que l'appareil charge", Prefs.CARD_CHARGE) { IslandBus.preview(0) },
+            toggle(R.drawable.ms_call, 0xFF5BD68A, "Appel", "Durée de l'appel en cours", Prefs.CARD_CALL) { IslandBus.preview(0) },
+            toggle(R.drawable.ms_download, 0xFF6FA8FF, "Progression", "Téléchargements, envois, installations", Prefs.CARD_PROGRESS) { IslandBus.preview(0) },
+            toggle(R.drawable.ms_volume_up, 0xFFB69CFF, "Volume", "Quand tu changes le volume", Prefs.CARD_VOLUME),
         )
 
         section("Notifications")

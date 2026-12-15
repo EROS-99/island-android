@@ -136,8 +136,10 @@ class NotifListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap) {
         if (sbn.packageName == packageName) return
-        if (!Prefs.appAllowed(this, sbn.packageName)) return
         val n = sbn.notification ?: return
+        if (handleCall(sbn, n)) return
+        if (handleProgress(sbn, n)) return
+        if (!Prefs.appAllowed(this, sbn.packageName)) return
         if (sbn.isOngoing) return
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         if (n.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return
@@ -194,7 +196,49 @@ class NotifListener : NotificationListenerService() {
         )
     }
 
+    private fun label(pkg: String) = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Exception) { pkg }
+
+    /** Appels (téléphone, WhatsApp, Telegram…) : notification de catégorie « call ». */
+    private fun handleCall(sbn: StatusBarNotification, n: Notification): Boolean {
+        if (n.category != Notification.CATEGORY_CALL) return false
+        val ex = n.extras
+        val name = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: label(sbn.packageName)
+        val type = ex.getInt("android.callType", 0)                 // CallStyle : 1 entrant, 2 en cours
+        val chrono = ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) || n.flags and Notification.FLAG_ONGOING_EVENT != 0 && type == 2
+        val incoming = type == 1 || (!chrono && n.fullScreenIntent != null)
+        val start = if (incoming) 0L else (if (n.`when` > 0 && n.`when` <= System.currentTimeMillis()) n.`when` else sbn.postTime)
+        IslandBus.setCall(CallInfo(sbn.key, name, start, incoming, n.contentIntent))
+        return true
+    }
+
+    /** Téléchargements, envois, installations… : notification avec une barre de progression. */
+    private fun handleProgress(sbn: StatusBarNotification, n: Notification): Boolean {
+        val ex = n.extras
+        val max = ex.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+        val indet = ex.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+        val cur = IslandBus.progress
+        if (max <= 0 && !indet) {
+            if (cur?.key == sbn.key) IslandBus.setProgress(null)   // terminé : la notif n'a plus de barre
+            return false
+        }
+        if (!sbn.isOngoing && n.flags and Notification.FLAG_ONLY_ALERT_ONCE == 0 && cur?.key != sbn.key) return false
+        val icon = try { n.getLargeIcon()?.loadDrawable(this) } catch (_: Exception) { null }
+            ?: try { packageManager.getApplicationIcon(sbn.packageName) } catch (_: Exception) { null }
+        IslandBus.setProgress(
+            ProgressInfo(
+                sbn.key, label(sbn.packageName),
+                ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "",
+                ex.getInt(Notification.EXTRA_PROGRESS, 0), max, indet, icon, n.contentIntent,
+            )
+        )
+        return true
+    }
+
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (IslandBus.call?.key == sbn.key) IslandBus.setCall(null)
+        if (IslandBus.progress?.key == sbn.key) IslandBus.setProgress(null)
         // On garde la mémoire : une notif supprimée puis republiée ne doit pas réapparaître
     }
 }
