@@ -127,7 +127,7 @@ class IslandView(
         idleStyle = Prefs.idleStyle(context)
         borderW = when (Prefs.border(context)) { 1 -> dp(1f); 2 -> dp(2f); else -> 0f }
         glow = Prefs.on(context, Prefs.GLOW, false)
-        pad = if (glow) dp(12f).roundToInt() else 0
+        pad = if (glow || EventStyle.anyEntry(context)) dp(14f).roundToInt() else 0
         if (glow) bg.setShadowLayer(dp(9f), 0f, 0f, Color.argb(120, 255, 255, 255)) else bg.clearShadowLayer()
         touchFx = Prefs.on(context, Prefs.TOUCH_FX)
         if (Prefs.on(context, Prefs.REDUCE_ANIM, false)) {
@@ -263,7 +263,7 @@ class IslandView(
 
     private fun needsFrames() =
         ((mode == Mode.MUSIC || mode == Mode.X_MUSIC) && IslandBus.media?.playing == true) ||
-            (mode == Mode.ACT && SystemClock.uptimeMillis() - (act?.start ?: 0L) < 900) ||
+            (mode == Mode.ACT && act?.let { renderer.animating(it) } == true) ||
             mode == Mode.CHARGE || mode == Mode.X_CTRL || mode == Mode.X_INFO || mode == Mode.CALL ||
             mode == Mode.X_PROG || (mode == Mode.PROGRESS && IslandBus.progress?.indeterminate == true)
 
@@ -307,21 +307,9 @@ class IslandView(
 
     /** Exemple d'un mini-événement (depuis le choix d'icône dans les réglages). */
     override fun onPreviewEvent(key: String) {
-        val p = if (batteryLevel >= 0) batteryLevel else 80
-        val a = when (key) {
-            Prefs.EV_CHARGE_ON -> Act(Act.Icon.BOLT, Act.GREEN, right = Act.Right.BATTERY, rightText = "$p %", color = Act.GREEN, percent = p)
-            Prefs.EV_CHARGE_OFF -> Act(Act.Icon.BOLT, Act.GREY, right = Act.Right.BATTERY, rightText = "$p %", color = Act.GREY, percent = p, anim = Act.Anim.OUT)
-            Prefs.EV_BT_ON -> Act(Act.Icon.EARBUDS, right = Act.Right.RING, percent = 70, color = Act.GREEN)
-            Prefs.EV_BT_OFF -> Act(Act.Icon.EARBUDS, Act.GREY, right = Act.Right.TEXT, rightText = "Déconnecté", color = Act.GREY, anim = Act.Anim.OUT)
-            Prefs.EV_WIFI -> Act(Act.Icon.WIFI, Act.BLUE, right = Act.Right.CHECK, color = Act.GREEN)
-            Prefs.EV_RINGER -> Act(Act.Icon.VIBRATE, right = Act.Right.TEXT, rightText = "Vibreur")
-            Prefs.EV_DND -> Act(Act.Icon.MOON, Act.PURPLE, right = Act.Right.TEXT, rightText = "Activé", color = Act.PURPLE)
-            Prefs.EV_UNLOCK -> Act(Act.Icon.FACE, Act.GREEN, right = Act.Right.LOCK_OPEN, wide = false)
-            Prefs.EV_BATT_LOW -> Act(null, Act.RED, left = "Batterie faible", right = Act.Right.BATTERY, rightText = "20 %", color = Act.RED, percent = 20)
-            else -> return
-        }
+        val a = EventStyle.sample(key, batteryLevel) ?: return
         temp = null
-        showActivity(EventStyle.apply(context, key, a), 2200)
+        showActivity(EventStyle.apply(context, key, a.copy(start = SystemClock.uptimeMillis())), 2400)
     }
 
     override fun onStateChanged() {
@@ -639,6 +627,7 @@ class IslandView(
             borderP.strokeWidth = borderW
             c.drawRoundRect(borderW / 2, borderW / 2, w - borderW / 2, hh - borderW / 2, r, r, borderP)
         }
+        if (mode == Mode.ACT) act?.let { renderer.drawEntry(c, it, w, hh, r) }
         // Lecteur ouvert : fond dégradé tiré de la pochette
         if (mode == Mode.X_MUSIC && IslandBus.media?.art != null) {
             val a2 = (contentAlpha * 0.55f * (bg.alpha / 255f) * 255).toInt()
@@ -1099,83 +1088,11 @@ class IslandView(
 
     // ------------------------------------------------------------------ activités
 
+    private val renderer = ActRenderer(context)
+
     private fun drawAct(c: Canvas, w: Float, hh: Float) {
         val a = act ?: return
-        val icon = hh * 0.62f
-        val pad = (hh - icon) / 2f
-        val left = pad + dp(7f)
-        val right = w - pad - dp(7f)
-        val ts = hh * 0.40f
-        val base = hh / 2f + ts * 0.36f
-        var x = left
-        val t = ((SystemClock.uptimeMillis() - a.start) / 500f).coerceIn(0f, 1f)
-        if (a.icon != null || a.res != 0) {
-            c.save()
-            if (a.anim == Act.Anim.IN) {
-                // Apparition : l'icône « rebondit » (petit dépassement puis taille normale)
-                val sc = 0.4f + 0.6f * overshoot(t)
-                c.scale(sc, sc, left + icon / 2f, hh / 2f)
-            } else {
-                // Déconnexion : petite secousse puis l'icône rétrécit et pâlit
-                val shake = (sin(t * Math.PI * 6).toFloat()) * dp(3f) * (1f - t)
-                val sc = 1f - 0.15f * t
-                c.translate(shake, 0f)
-                c.scale(sc, sc, left + icon / 2f, hh / 2f)
-            }
-            if (a.res != 0) painter.drawRes(c, a.res, left, pad, icon, a.iconColor)
-            else drawIcon(c, a.icon!!, left, pad, icon, a.iconColor)
-            c.restore()
-            if (a.anim == Act.Anim.OUT && t > 0.3f) {
-                // trait barré sur l'icône
-                val k = ((t - 0.3f) / 0.7f).coerceIn(0f, 1f)
-                line.strokeWidth = dp(2.2f)
-                line.color = Act.RED
-                c.drawLine(left, pad + icon, left + icon * k, pad + icon - icon * k, line)
-            }
-            x = left + icon + dp(8f)
-        }
-        if (a.left != null) {
-            titleP.textSize = ts
-            titleP.color = Color.WHITE
-            c.drawText(ellip(a.left, titleP, w * 0.5f), x, base, titleP)
-        }
-        titleP.textSize = ts
-        titleP.textAlign = Paint.Align.RIGHT
-        titleP.color = a.color
-        when (a.right) {
-            Act.Right.NONE -> {}
-            Act.Right.TEXT -> c.drawText(ellip(a.rightText ?: "", titleP, w * 0.45f), right, base, titleP)
-            Act.Right.RING -> {
-                val r = icon / 2f - dp(1.5f)
-                drawRing(c, right - icon / 2f, hh / 2f, r, a.percent / 100f, a.color)
-                if (a.percent >= 0) c.drawText("${a.percent} %", right - icon - dp(8f), base, titleP)
-            }
-            Act.Right.BATTERY -> {
-                val bw = icon * 1.45f
-                val bh = icon * 0.66f
-                drawBatteryIcon(c, right - bw, hh / 2f - bh / 2f, bw, bh, a.percent, a.color)
-                if (a.rightText != null) c.drawText(a.rightText, right - bw - dp(8f), base, titleP)
-            }
-            Act.Right.CHECK -> drawIcon(c, Act.Icon.CHECK, right - icon, pad, icon, a.color)
-            Act.Right.BAR -> {
-                // barre de volume : piste + remplissage
-                val bw = w * 0.42f
-                val bh = hh * 0.22f
-                val by = hh / 2f - bh / 2f
-                fill.color = track
-                c.drawRoundRect(right - bw, by, right, by + bh, bh / 2f, bh / 2f, fill)
-                fill.color = a.color
-                val fw = bw * (a.percent.coerceIn(0, 100) / 100f)
-                if (fw > 0f) c.drawRoundRect(right - bw, by, right - bw + max(fw, bh), by + bh, bh / 2f, bh / 2f, fill)
-            }
-            Act.Right.LOCK_CLOSED, Act.Right.LOCK_OPEN -> {
-                val open = if (a.right == Act.Right.LOCK_OPEN)
-                    ((SystemClock.uptimeMillis() - a.start) / 350f).coerceIn(0f, 1f) else 0f
-                drawLock(c, right - icon, pad, icon, if (open > 0f) Act.GREEN else Color.WHITE, open)
-            }
-        }
-        titleP.textAlign = Paint.Align.LEFT
-        titleP.color = Color.WHITE
+        renderer.draw(c, a, w, hh)
     }
 
     private fun overshoot(t: Float): Float {

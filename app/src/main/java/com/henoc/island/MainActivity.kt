@@ -172,7 +172,7 @@ class MainActivity : AppCompatActivity() {
         permissionBanner()
 
         section("Mini-événements")
-        page.addView(text("Touche une icône pour la personnaliser.", 15f, cOnVariant, fRegular)
+        page.addView(text("Touche une icône pour personnaliser l'événement.", 15f, cOnVariant, fRegular)
             .apply { setPadding(dp(16), 0, dp(16), dp(10)) })
         group(
             toggle(R.drawable.ms_bolt, 0xFF5BD68A, "Charge branchée", "Quand tu branches le chargeur", Prefs.EV_CHARGE_ON, custom = true),
@@ -217,75 +217,285 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    // ================================================================ icône d'un événement
+    // ================================================================ éditeur d'un mini-événement
 
-    private fun buildIconPicker(key: String, title: String, defIcon: Int, defTint: Long) {
-        subPage(title, "Choisis l'icône et sa couleur. La pilule te montre le résultat.")
-        var name = EventStyle.iconName(this, key)
-        var color = EventStyle.color(this, key)
-        val prev = EventPreview(this, defIcon, defTint.toInt())
-        fun refreshPreview() {
-            prev.res = name?.let { EventStyle.resOf(this, it) }?.takeIf { it != 0 } ?: defIcon
-            prev.color = if (color != 0) color else defTint.toInt()
-            prev.invalidate()
+    private fun buildEventEditor(key: String, title: String, defIcon: Int, defTint: Long) {
+        subPage(title, null)
+        var side = 0          // 0 = gauche, 1 = droite
+        var tabIdx = 0
+        val prev = EditorPreview(this, key)
+        val pc = card(28f).apply { setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        pc.addView(prev, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)))
+        page.addView(pc, full().apply { topMargin = dp(16) })
+        page.addView(text("Touche G ou D dans l'aperçu pour régler ce côté.", 14f, cOnVariant, fRegular)
+            .apply { setPadding(dp(16), dp(8), dp(16), 0) })
+
+        val tabBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun save(block: android.content.SharedPreferences.Editor.() -> Unit) { EventStyle.put(this, block); prev.restart() }
+        fun title(t: String) = text(t, 16f, cPrimary, fMedium).apply { setPadding(dp(16), dp(22), 0, dp(10)) }
+
+        fun optionRow(views: List<View>): View {
+            val hs = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+            val rowL = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), 0, dp(4), 0) }
+            views.forEach { rowL.addView(it, LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(10) }) }
+            hs.addView(rowL)
+            return hs
         }
-        fun save() { EventStyle.set(this, key, name, color); refreshPreview(); IslandBus.previewEvent(key) }
-        refreshPreview()
-        val pc = card(28f).apply { setPadding(dp(12), dp(12), dp(12), dp(12)) }
-        pc.addView(prev, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(96)))
-        page.addView(pc, full())
+        fun circleOpt(selected: Boolean, content: FrameLayout.() -> Unit, onClick: () -> Unit) = FrameLayout(this).apply {
+            background = shape(if (selected) cSecondaryContainer else cContainerHigh, 32f)
+            content()
+            setOnClickListener { onClick() }
+        }
 
-        section("Couleur")
-        val colorBox = card(28f).apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
-        colorBox.addView(colorChips(EventStyle.COLORS.map { if (it == 0) defTint.toInt() else it },
-            EventStyle.COLORS.indexOf(color).coerceAtLeast(0), null, autoFirst = true) { i ->
-            color = EventStyle.COLORS[i]; save()
-        })
-        page.addView(colorBox, full())
+        lateinit var rebuild: () -> Unit
+        rebuild = {
+            tabBox.removeAllViews()
+            when (tabIdx) {
+                0 -> { // ---------------- Contenu
+                    if (side == 0) {
+                        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                        head.addView(title("Icône"), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                        head.addView(text("Liste", 16f, cOnVariant, fMedium).apply {
+                            setPadding(dp(16), dp(22), dp(16), dp(10))
+                            setOnClickListener { buildGallery(key, title, defIcon, defTint) }
+                        })
+                        tabBox.addView(head)
+                        val cur = EventStyle.iconName(this, key)
+                        val opts = listOf<String?>(null) + EventStyle.suggest(key).filter { EventStyle.resOf(this, it) != 0 }
+                        tabBox.addView(optionRow(opts.map { n ->
+                            circleOpt(n == cur, {
+                                addView(ImageView(this@MainActivity).apply {
+                                    setImageResource(if (n == null) defIcon else EventStyle.resOf(this@MainActivity, n))
+                                    imageTintList = ColorStateList.valueOf(if (n == cur) cOnSecondaryContainer else cOnSurface)
+                                    scaleType = ImageView.ScaleType.CENTER
+                                })
+                            }) { save { if (n == null) remove("icon_$key") else putString("icon_$key", n) }; rebuild() }
+                        }))
+                    } else {
+                        tabBox.addView(title("Variante"))
+                        val cur = EventStyle.rVariant(this, key)
+                        val opts = listOf(EventStyle.R_DEFAULT) + EventStyle.rightOptions(key)
+                        tabBox.addView(optionRow(opts.map { v ->
+                            circleOpt(v == cur, {
+                                addView(VariantIcon(this@MainActivity, v, if (v == cur) cOnSecondaryContainer else cOnSurface))
+                            }) { save { putInt("rvar_$key", v) }; rebuild() }
+                        }))
+                    }
+                    tabBox.addView(title("Animation du contenu"))
+                    tabBox.addView(toggleGroup(listOf("Fixe", "Mouvement"), if (EventStyle.motion(this, key)) 1 else 0) {
+                        save { putBoolean("motion_$key", it == 1) }
+                    })
+                }
+                1 -> { // ---------------- Style
+                    tabBox.addView(title("Style d'icône"))
+                    val map = listOf(1, 2, 0) // Rempli, Tonal, Simple
+                    tabBox.addView(toggleGroup(listOf("Rempli", "Tonal", "Simple"), map.indexOf(EventStyle.style(this, key))) {
+                        save { putInt("style_$key", map[it]) }
+                    })
+                    tabBox.addView(title("Forme"))
+                    val cur = EventStyle.shape(this, key)
+                    tabBox.addView(optionRow((0..4).map { sh ->
+                        circleOpt(sh == cur, { addView(ShapeIcon(this@MainActivity, sh, if (sh == cur) cPrimary else cOnVariant)) }) {
+                            save { putInt("shape_$key", sh) }; rebuild()
+                        }
+                    }))
+                }
+                2 -> { // ---------------- Couleurs
+                    tabBox.addView(title(if (side == 0) "Couleur · côté gauche" else "Couleur · côté droit"))
+                    val pref = if (side == 0) "color_$key" else "rcolor_$key"
+                    val cur = Prefs.sp(this).getInt(pref, 0)
+                    val auto = if (side == 0) defTint.toInt() else (EventStyle.sample(key, 80)?.color ?: Color.WHITE)
+                    val box = card(28f).apply { setPadding(dp(12), dp(14), dp(12), dp(14)) }
+                    box.addView(colorChips(EventStyle.COLORS.map { if (it == 0) auto else it },
+                        EventStyle.COLORS.indexOf(cur).coerceAtLeast(0), null, autoFirst = true) { i ->
+                        save { putInt(pref, EventStyle.COLORS[i]) }
+                    })
+                    tabBox.addView(box, full())
+                }
+                else -> { // ---------------- Animation d'entrée
+                    tabBox.addView(title("Animation d'entrée"))
+                    val cur = EventStyle.entry(this, key)
+                    val names = listOf("Aucune", "Paillettes", "Radar", "Vague", "Halo")
+                    val hs = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+                    val rowL = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    names.forEachIndexed { i, n ->
+                        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+                        col.addView(circleOpt(i == cur, { addView(EntryIcon(this@MainActivity, i, if (i == cur) cPrimary else cOnVariant)) }) {
+                            save { putInt("entry_$key", i) }; rebuild()
+                            IslandBus.preview(0) // la pilule recalcule sa marge
+                        }, LinearLayout.LayoutParams(dp(64), dp(64)))
+                        col.addView(text(n, 14f, if (i == cur) cPrimary else cOnVariant, fMedium).apply { setPadding(0, dp(6), 0, 0) })
+                        rowL.addView(col, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
+                    }
+                    hs.addView(rowL)
+                    tabBox.addView(hs)
+                }
+            }
+        }
+        prev.onSide = { sd -> side = sd; if (tabIdx == 1 || tabIdx == 3) tabIdx = 0; rebuild() }
 
-        section("Icône")
+        page.addView(toggleGroup(listOf("Contenu", "Style", "Couleurs", "Entrée"), 0) { tabIdx = it; rebuild() },
+            full().apply { topMargin = dp(16) })
+        page.addView(tabBox, full())
+        rebuild()
+
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(28), 0, 0) }
+        actions.addView(iconButton(R.drawable.ms_replay) {
+            EventStyle.reset(this, key); buildEventEditor(key, title, defIcon, defTint)
+        }.apply { background = shape(cPrimaryContainer, 28f); imageTintList = ColorStateList.valueOf(cOnPrimaryContainer) },
+            LinearLayout.LayoutParams(dp(64), dp(56)))
+        actions.addView(filledButton("Montrer l'événement", R.drawable.ms_visibility) { IslandBus.previewEvent(key); prev.restart() },
+            LinearLayout.LayoutParams(0, dp(56), 1f).apply { marginStart = dp(12) })
+        page.addView(actions, full())
+    }
+
+    /** Toutes les icônes (lien « Liste »). */
+    private fun buildGallery(key: String, title: String, defIcon: Int, defTint: Long) {
+        subPage("Icônes", null) { buildEventEditor(key, title, defIcon, defTint) }
+        val cur = EventStyle.iconName(this, key)
         val grid = android.widget.GridLayout(this).apply { columnCount = 5; setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        val cells = mutableListOf<Pair<String?, ImageView>>()
-        fun paintCells() = cells.forEach { (n, v) ->
-            val on = n == name
-            v.background = shape(if (on) cPrimaryContainer else cContainerHigh, 18f)
-            v.imageTintList = ColorStateList.valueOf(if (on) cOnPrimaryContainer else cOnSurface)
-        }
         (listOf<String?>(null) + EventStyle.GALLERY).forEach { n ->
+            val on = n == cur
             val iv = ImageView(this).apply {
                 setImageResource(if (n == null) defIcon else EventStyle.resOf(this@MainActivity, n))
                 scaleType = ImageView.ScaleType.CENTER
-                setOnClickListener { name = n; paintCells(); save() }
+                background = shape(if (on) cSecondaryContainer else cContainerHigh, 20f)
+                imageTintList = ColorStateList.valueOf(if (on) cOnSecondaryContainer else cOnSurface)
+                setOnClickListener {
+                    EventStyle.put(this@MainActivity) { if (n == null) remove("icon_$key") else putString("icon_$key", n) }
+                    buildEventEditor(key, title, defIcon, defTint)
+                }
             }
-            cells += n to iv
             grid.addView(iv, android.widget.GridLayout.LayoutParams(
                 android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED),
                 android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f),
-            ).apply { width = 0; height = dp(56); setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            ).apply { width = 0; height = dp(58); setMargins(dp(4), dp(4), dp(4), dp(4)) })
         }
-        paintCells()
         val gc = card(28f)
         gc.addView(grid, full())
-        page.addView(gc, full())
-        page.addView(tonalButton("Revenir à l'icône d'origine") { name = null; color = 0; paintCells(); save(); buildIconPicker(key, title, defIcon, defTint) },
-            full().apply { topMargin = dp(16); height = dp(52) })
+        page.addView(gc, full().apply { topMargin = dp(12) })
     }
 
-    /** Petit aperçu d'une mini-pilule avec l'icône choisie. */
-    inner class EventPreview(ctx: Context, var res: Int, var color: Int) : View(ctx) {
+    /** Aperçu : pilule réelle (même moteur que la vraie) entre les boutons G et D. */
+    inner class EditorPreview(ctx: Context, private val key: String) : View(ctx) {
+        var onSide: ((Int) -> Unit)? = null
+        private var side = 0
+        private val renderer = ActRenderer(ctx)
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val painter = IconPainter(ctx)
+        private val tp = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fMedium; textAlign = Paint.Align.CENTER }
+        private var start = android.os.SystemClock.uptimeMillis()
+        private var pill = RectF()
+
+        fun restart() { start = android.os.SystemClock.uptimeMillis(); invalidate() }
+
         override fun onDraw(c: Canvas) {
-            p.color = cContainerHighest
-            c.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), dpf(22f), dpf(22f), p)
-            val ph = dpf(40f); val pw = dpf(220f)
-            val l = (width - pw) / 2f; val t = (height - ph) / 2f
+            val w = width.toFloat(); val h = height.toFloat()
+            p.color = cContainerHigh
+            c.drawRoundRect(0f, 0f, w, h, dpf(24f), dpf(24f), p)
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - start > 2800) start = now
+            val base = EventStyle.sample(key, 80) ?: return
+            val a = EventStyle.apply(context, key, base).copy(start = start)
+            val ph = dpf(42f)
+            val pw = if (a.wide) dpf(200f) else dpf(130f)
+            pill = RectF((w - pw) / 2, (h - ph) / 2, (w + pw) / 2, (h + ph) / 2)
+            // boutons G / D
+            val cr = dpf(26f)
+            listOf(0, 1).forEach { sd ->
+                val cx = if (sd == 0) pill.left - dpf(44f) else pill.right + dpf(44f)
+                p.color = if (sd == side) cPrimaryContainer else cContainerHighest
+                c.drawRoundRect(cx - cr, h / 2 - cr, cx + cr, h / 2 + cr, cr * 0.7f, cr * 0.7f, p)
+                tp.textSize = dpf(18f); tp.color = if (sd == side) cOnPrimaryContainer else cOnVariant
+                c.drawText(if (sd == 0) "G" else "D", cx, h / 2 + dpf(6f), tp)
+            }
+            // pilule
+            c.save()
+            c.translate(pill.left, pill.top)
+            renderer.drawEntry(c, a, pw, ph, ph / 2, now)
             p.color = Prefs.bgColor(context)
-            c.drawRoundRect(l, t, l + pw, t + ph, ph / 2, ph / 2, p)
-            val s = ph * 0.62f
-            painter.drawRes(c, res, l + (ph - s) / 2 + dpf(6f), t + (ph - s) / 2, s, color)
-            p.color = color
-            c.drawCircle(l + pw - ph / 2 - dpf(4f), t + ph / 2, s * 0.32f, p)
+            c.drawRoundRect(0f, 0f, pw, ph, ph / 2, ph / 2, p)
+            renderer.draw(c, a, pw, ph, now)
+            c.restore()
+            // repère sous le côté choisi
+            p.color = cPrimary
+            val mx = if (side == 0) pill.left + ph / 2 else pill.right - ph / 2
+            c.drawRoundRect(mx - dpf(10f), pill.bottom + dpf(10f), mx + dpf(10f), pill.bottom + dpf(14f), dpf(2f), dpf(2f), p)
+            postInvalidateOnAnimation()
+        }
+
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+            if (e.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                val sd = if (e.x < width / 2f) 0 else 1
+                if (sd != side) { side = sd; onSide?.invoke(sd); restart() }
+            }
+            return true
+        }
+    }
+
+    /** Pictogramme d'une variante du côté droit. */
+    inner class VariantIcon(ctx: Context, private val v: Int, private val col: Int) : View(ctx) {
+        private val painter = IconPainter(ctx)
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val tp = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = fMedium; textAlign = Paint.Align.CENTER }
+        override fun onDraw(c: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat(); val s = dpf(28f)
+            val x = (w - s) / 2; val y = (h - s) / 2
+            tp.color = col; tp.textSize = dpf(16f)
+            when (v) {
+                EventStyle.R_DEFAULT -> c.drawText("Auto", w / 2, h / 2 + dpf(6f), tp)
+                EventStyle.R_BATT_V -> painter.drawRes(c, R.drawable.ms_battery_4, x, y, s, col)
+                EventStyle.R_BATT_H -> painter.battery(c, x, y + s * 0.25f, s, s * 0.5f, 60, col)
+                EventStyle.R_PERCENT -> c.drawText("50%", w / 2, h / 2 + dpf(6f), tp)
+                EventStyle.R_RING -> {
+                    p.style = Paint.Style.STROKE; p.strokeWidth = dpf(3f); p.strokeCap = Paint.Cap.ROUND
+                    p.color = Color.argb(70, Color.red(col), Color.green(col), Color.blue(col))
+                    c.drawCircle(w / 2, h / 2, s / 2.4f, p)
+                    p.color = col
+                    c.drawArc(w / 2 - s / 2.4f, h / 2 - s / 2.4f, w / 2 + s / 2.4f, h / 2 + s / 2.4f, -90f, 240f, false, p)
+                }
+                EventStyle.R_CHECK -> painter.drawRes(c, R.drawable.ms_check_circle, x, y, s, col)
+                EventStyle.R_SMILE -> painter.drawRes(c, R.drawable.ms_g_mood, x, y, s, col)
+                EventStyle.R_TEXT -> c.drawText("Aa", w / 2, h / 2 + dpf(6f), tp)
+                EventStyle.R_NONE -> painter.drawRes(c, R.drawable.ms_g_do_not_disturb_on, x, y, s, col)
+                EventStyle.R_CROSS -> painter.drawRes(c, R.drawable.ms_close, x, y, s, col)
+                EventStyle.R_LOCK -> painter.drawRes(c, R.drawable.ms_lock_open, x, y, s, col)
+            }
+        }
+    }
+
+    /** Pictogramme d'une forme d'icône. */
+    inner class ShapeIcon(ctx: Context, private val shapeId: Int, private val col: Int) : View(ctx) {
+        private val renderer = ActRenderer(ctx)
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val path = android.graphics.Path()
+        override fun onDraw(c: Canvas) {
+            val s = dpf(30f)
+            renderer.shapePath(path, shapeId, (width - s) / 2, (height - s) / 2, s)
+            p.color = col
+            c.drawPath(path, p)
+        }
+    }
+
+    /** Pictogramme d'une animation d'entrée (image figée de l'effet). */
+    inner class EntryIcon(ctx: Context, private val entry: Int, private val col: Int) : View(ctx) {
+        private val renderer = ActRenderer(ctx)
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(c: Canvas) {
+            val pw = dpf(34f); val ph = dpf(16f)
+            c.save()
+            c.translate((width - pw) / 2, (height - ph) / 2)
+            if (entry == 0) {
+                p.style = Paint.Style.STROKE; p.strokeWidth = dpf(2f); p.color = col
+                c.drawCircle(pw / 2, ph / 2, dpf(11f), p)
+                c.drawLine(pw / 2 - dpf(8f), ph / 2 + dpf(8f), pw / 2 + dpf(8f), ph / 2 - dpf(8f), p)
+            } else {
+                val a = Act(Act.Icon.BOLT, col, entry = entry, start = 0)
+                val frame = when (entry) { 1 -> 420L; 2 -> 520L; 3 -> 300L; else -> 650L }
+                renderer.drawEntry(c, a, pw, ph, ph / 2, frame)
+                p.style = Paint.Style.FILL; p.color = col
+                c.drawRoundRect(0f, 0f, pw, ph, ph / 2, ph / 2, p)
+            }
+            c.restore()
         }
     }
 
@@ -335,12 +545,12 @@ class MainActivity : AppCompatActivity() {
 
     // ================================================================ choix d'une action de geste
 
-    private fun subPage(title: String, hint: String?) {
+    private fun subPage(title: String, hint: String?, onBack: () -> Unit = { show(0) }) {
         page.removeAllViews()
         refreshers.clear()
         toolbar.visibility = View.GONE
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        bar.addView(iconButton(R.drawable.ms_arrow_back) { show(0) }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        bar.addView(iconButton(R.drawable.ms_arrow_back) { onBack() }, LinearLayout.LayoutParams(dp(48), dp(48)))
         bar.addView(text(title, 26f, cOnSurface, fMedium).apply { setPadding(dp(14), 0, 0, 0) })
         page.addView(bar)
         if (hint != null) page.addView(text(hint, 15f, cOnVariant, fRegular).apply { setPadding(dp(4), dp(16), dp(4), dp(12)) })
@@ -793,7 +1003,7 @@ class MainActivity : AppCompatActivity() {
                        custom: Boolean = false, after: () -> Unit = {}): View {
         val r = row()
         val b = if (custom) customBadge(key, icon, tint) else badge(icon, tint)
-        if (custom) b.setOnClickListener { buildIconPicker(key, title, icon, tint) }
+        if (custom) b.setOnClickListener { buildEventEditor(key, title, icon, tint) }
         r.addView(b, LinearLayout.LayoutParams(dp(52), dp(52)))
         r.addView(texts(title, subtitle), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         r.addView(View(this).apply { setBackgroundColor(cOutlineVariant) }, LinearLayout.LayoutParams(dp(1), dp(40)).apply { marginEnd = dp(16) })

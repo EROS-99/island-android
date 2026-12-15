@@ -16,11 +16,16 @@ data class Act(
     val tag: String? = null,
     val anim: Anim = Anim.IN,
     val res: Int = 0,          // icône personnalisée (remplace « icon » si ≠ 0)
+    val style: Int = 2,        // 0 simple, 1 rempli, 2 tonal
+    val shape: Int = 0,        // 0 cercle, 1 squircle, 2 carré arrondi, 3 carré, 4 cookie
+    val motion: Boolean = true,
+    val entry: Int = 0,        // 0 aucune, 1 paillettes, 2 radar, 3 vague, 4 halo
+    val ev: String? = null,
     val start: Long = SystemClock.uptimeMillis(),
 ) {
     enum class Anim { IN, OUT }
     enum class Icon { EARBUDS, HEADPHONES, SPEAKER, BOLT, MOON, BELL, BELL_OFF, VIBRATE, FACE, WIFI, BLUETOOTH, DATA, TORCH, SCREENSHOT, MUSIC, TIMER, BATTERY, CHECK, BELL_RING, SLIDERS, GEAR, PALETTE, PAINT, APPS, UPDATE, INFO, LOCK, PLAY, CHEVRON, BACK, TOUCH, VOLUME, VOLUME_OFF, CALL, DOWNLOAD }
-    enum class Right { NONE, TEXT, RING, BATTERY, LOCK_CLOSED, LOCK_OPEN, CHECK, BAR }
+    enum class Right { NONE, TEXT, RING, BATTERY, LOCK_CLOSED, LOCK_OPEN, CHECK, BAR, BATT_V, SMILE, CROSS }
 
     companion object {
         const val GREEN = 0xFF30D158.toInt()

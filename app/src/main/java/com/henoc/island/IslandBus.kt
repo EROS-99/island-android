@@ -211,7 +211,7 @@ object HeadsUp {
     }
 }
 
-/** Icône et couleur personnalisées pour chaque mini-événement. */
+/** Réglages visuels de chaque mini-événement : côté gauche / droit, style, forme, couleurs, animations. */
 object EventStyle {
     /** Icônes proposées (Material Symbols, res/drawable/ms_g_<nom>.xml). */
     val GALLERY = listOf("bolt", "electric_bolt", "power", "battery_charging_full", "charger", "ev_station", "flash_on", "earbuds", "earbuds_battery", "headphones", "headset_mic", "speaker", "speaker_group", "bluetooth", "bluetooth_connected", "music_note", "graphic_eq", "surround_sound", "wifi", "wifi_2_bar", "network_wifi", "router", "public", "language", "dark_mode", "bedtime", "nightlight", "do_not_disturb_on", "notifications_paused", "self_improvement", "lock_open", "lock_open_right", "face", "fingerprint", "key", "shield", "verified_user", "familiar_face_and_zone", "battery_alert", "battery_1_bar", "warning", "energy_savings_leaf", "eco", "favorite", "star", "rocket_launch", "sunny", "local_fire_department", "water_drop", "pets", "mood", "celebration", "diamond", "sports_esports", "coffee", "headphones_battery", "notifications", "notifications_active", "mobile_vibrate", "volume_up", "campaign")
@@ -222,22 +222,115 @@ object EventStyle {
         0xFFFF8FB1.toInt(), 0xFFFFB86B.toInt(), 0xFFFFD60A.toInt(), 0xFFFF6B6B.toInt(), 0xFFFFFFFF.toInt(),
     )
 
-    fun resOf(c: Context, name: String) = c.resources.getIdentifier("ms_g_$name", "drawable", c.packageName)
-    fun iconName(c: Context, key: String): String? = Prefs.sp(c).getString("icon_$key", null)
-    fun color(c: Context, key: String): Int = Prefs.sp(c).getInt("color_$key", 0)
+    val EVENTS = listOf(Prefs.EV_CHARGE_ON, Prefs.EV_CHARGE_OFF, Prefs.EV_BT_ON, Prefs.EV_BT_OFF, Prefs.EV_WIFI,
+        Prefs.EV_RINGER, Prefs.EV_DND, Prefs.EV_UNLOCK, Prefs.EV_BATT_LOW)
 
-    fun set(c: Context, key: String, name: String?, color: Int) {
-        Prefs.sp(c).edit().apply {
-            if (name == null) remove("icon_$key") else putString("icon_$key", name)
-            putInt("color_$key", color)
-        }.apply()
+    // Variantes du côté droit
+    const val R_DEFAULT = -1
+    const val R_BATT_V = 0
+    const val R_BATT_H = 1
+    const val R_PERCENT = 2
+    const val R_RING = 3
+    const val R_CHECK = 4
+    const val R_SMILE = 5
+    const val R_TEXT = 6
+    const val R_NONE = 7
+    const val R_CROSS = 8
+    const val R_LOCK = 9
+
+    /** Icônes suggérées pour le côté gauche. */
+    fun suggest(key: String): List<String> = when (key) {
+        Prefs.EV_CHARGE_ON -> listOf("bolt", "electric_bolt", "flash_on", "power", "battery_charging_full", "charger")
+        Prefs.EV_CHARGE_OFF -> listOf("power", "bolt", "charger", "energy_savings_leaf", "ev_station", "battery_1_bar")
+        Prefs.EV_BT_ON -> listOf("earbuds", "headphones", "headset_mic", "speaker", "bluetooth_connected", "music_note")
+        Prefs.EV_BT_OFF -> listOf("earbuds", "headphones", "bluetooth", "speaker", "volume_up")
+        Prefs.EV_WIFI -> listOf("wifi", "network_wifi", "wifi_2_bar", "router", "public", "language")
+        Prefs.EV_RINGER -> listOf("notifications", "notifications_active", "mobile_vibrate", "volume_up", "campaign")
+        Prefs.EV_DND -> listOf("dark_mode", "bedtime", "nightlight", "do_not_disturb_on", "notifications_paused", "self_improvement")
+        Prefs.EV_UNLOCK -> listOf("familiar_face_and_zone", "face", "fingerprint", "lock_open", "key", "verified_user")
+        Prefs.EV_BATT_LOW -> listOf("battery_alert", "battery_1_bar", "warning", "energy_savings_leaf", "eco")
+        else -> GALLERY.take(6)
     }
 
-    /** Applique les choix de l'utilisateur à une activité. */
+    /** Variantes possibles du côté droit. */
+    fun rightOptions(key: String): List<Int> = when (key) {
+        Prefs.EV_CHARGE_ON -> listOf(R_BATT_H, R_BATT_V, R_PERCENT, R_RING, R_NONE)
+        Prefs.EV_CHARGE_OFF -> listOf(R_BATT_H, R_BATT_V, R_PERCENT, R_CROSS, R_NONE)
+        Prefs.EV_BT_ON -> listOf(R_RING, R_PERCENT, R_BATT_H, R_TEXT, R_CHECK)
+        Prefs.EV_BT_OFF -> listOf(R_TEXT, R_CROSS, R_NONE)
+        Prefs.EV_WIFI -> listOf(R_CHECK, R_SMILE, R_TEXT, R_NONE)
+        Prefs.EV_RINGER -> listOf(R_TEXT, R_NONE)
+        Prefs.EV_DND -> listOf(R_TEXT, R_CHECK, R_NONE)
+        Prefs.EV_UNLOCK -> listOf(R_LOCK, R_CHECK, R_SMILE, R_NONE)
+        Prefs.EV_BATT_LOW -> listOf(R_BATT_H, R_BATT_V, R_PERCENT, R_RING)
+        else -> listOf(R_TEXT, R_NONE)
+    }
+
+    fun resOf(c: Context, name: String) = c.resources.getIdentifier("ms_g_$name", "drawable", c.packageName)
+
+    private fun sp(c: Context) = Prefs.sp(c)
+    fun iconName(c: Context, key: String): String? = sp(c).getString("icon_$key", null)
+    fun color(c: Context, key: String): Int = sp(c).getInt("color_$key", 0)
+    fun rColor(c: Context, key: String): Int = sp(c).getInt("rcolor_$key", 0)
+    fun rVariant(c: Context, key: String): Int = sp(c).getInt("rvar_$key", R_DEFAULT)
+    fun style(c: Context, key: String): Int = sp(c).getInt("style_$key", 2)
+    fun shape(c: Context, key: String): Int = sp(c).getInt("shape_$key", 0)
+    fun motion(c: Context, key: String): Boolean = sp(c).getBoolean("motion_$key", true)
+    fun entry(c: Context, key: String): Int = sp(c).getInt("entry_$key", 0)
+    fun anyEntry(c: Context) = EVENTS.any { entry(c, it) != 0 }
+
+    fun put(c: Context, block: android.content.SharedPreferences.Editor.() -> Unit) = sp(c).edit().apply(block).apply()
+
+    fun reset(c: Context, key: String) = put(c) {
+        listOf("icon_", "color_", "rcolor_", "rvar_", "style_", "shape_", "motion_", "entry_").forEach { remove(it + key) }
+    }
+
+    /** Applique tous les choix de l'utilisateur à une activité. */
     fun apply(c: Context, key: String, a: Act): Act {
         val n = iconName(c, key)
         val r = if (n != null) resOf(c, n) else 0
         val col = color(c, key)
-        return a.copy(res = if (r != 0) r else a.res, iconColor = if (col != 0) col else a.iconColor)
+        val rcol = rColor(c, key)
+        var out = a.copy(
+            res = if (r != 0) r else a.res,
+            iconColor = if (col != 0) col else a.iconColor,
+            color = if (rcol != 0) rcol else a.color,
+            style = style(c, key), shape = shape(c, key), motion = motion(c, key), entry = entry(c, key), ev = key,
+        )
+        val v = rVariant(c, key)
+        if (v != R_DEFAULT) {
+            val positive = a.anim == Act.Anim.IN
+            out = when (v) {
+                R_BATT_V -> out.copy(right = Act.Right.BATT_V)
+                R_BATT_H -> out.copy(right = Act.Right.BATTERY, rightText = null)
+                R_PERCENT -> if (a.percent >= 0) out.copy(right = Act.Right.TEXT, rightText = "${a.percent} %") else out
+                R_RING -> if (a.percent >= 0) out.copy(right = Act.Right.RING) else out
+                R_CHECK -> if (positive) out.copy(right = Act.Right.CHECK) else out
+                R_SMILE -> if (positive) out.copy(right = Act.Right.SMILE) else out
+                R_TEXT -> out.copy(right = Act.Right.TEXT, rightText = a.rightText ?: if (key == Prefs.EV_WIFI) "Connecté" else "")
+                R_NONE -> out.copy(right = Act.Right.NONE)
+                R_CROSS -> out.copy(right = Act.Right.CROSS)
+                R_LOCK -> if (a.right == Act.Right.LOCK_OPEN || a.right == Act.Right.LOCK_CLOSED) out else out.copy(right = Act.Right.LOCK_OPEN)
+                else -> out
+            }
+        }
+        return out
+    }
+
+    /** Exemple d'événement (aperçu des réglages et bouton « Montrer »). */
+    fun sample(key: String, battery: Int): Act? {
+        val p = if (battery >= 0) battery else 80
+        return when (key) {
+            Prefs.EV_CHARGE_ON -> Act(Act.Icon.BOLT, Act.GREEN, right = Act.Right.BATTERY, rightText = "$p %", color = Act.GREEN, percent = p)
+            Prefs.EV_CHARGE_OFF -> Act(Act.Icon.BOLT, Act.GREY, right = Act.Right.BATTERY, rightText = "$p %", color = Act.GREY, percent = p, anim = Act.Anim.OUT)
+            Prefs.EV_BT_ON -> Act(Act.Icon.EARBUDS, Act.BLUE, right = Act.Right.RING, percent = 70, color = Act.GREEN, rightText = "Buds")
+            Prefs.EV_BT_OFF -> Act(Act.Icon.EARBUDS, Act.GREY, right = Act.Right.TEXT, rightText = "Déconnecté", color = Act.GREY, anim = Act.Anim.OUT)
+            Prefs.EV_WIFI -> Act(Act.Icon.WIFI, Act.BLUE, right = Act.Right.CHECK, color = Act.GREEN)
+            Prefs.EV_RINGER -> Act(Act.Icon.VIBRATE, right = Act.Right.TEXT, rightText = "Vibreur")
+            Prefs.EV_DND -> Act(Act.Icon.MOON, Act.PURPLE, right = Act.Right.TEXT, rightText = "Activé", color = Act.PURPLE)
+            Prefs.EV_UNLOCK -> Act(Act.Icon.FACE, Act.GREEN, right = Act.Right.LOCK_OPEN, wide = false)
+            Prefs.EV_BATT_LOW -> Act(null, Act.RED, left = "Batterie faible", right = Act.Right.BATTERY, rightText = "20 %", color = Act.RED, percent = 20)
+            else -> null
+        }
     }
 }
